@@ -467,13 +467,14 @@ function detectLang(text) {
   // Vietnamese tone/special chars
   if (/[àáâãèéêìíòóôõùúýăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ]/i.test(t))
     return 'vi-VN';
-  // English common words first
-  if (/(the|and|for|are|but|not|you|all|can|was|one|our|get|has|how|new|now|old|see|two|way|who|did|its|let|say|she|too|use|able|about|after|also|back|been|call|come|could|does|down|each|even|find|from|give|good|have|here|high|into|just|keep|know|last|left|life|like|live|long|look|make|many|more|most|move|much|must|name|need|never|next|only|open|over|part|place|play|right|same|seem|show|some|still|such|take|than|that|their|them|then|there|these|they|this|time|turn|very|well|went|were|what|when|where|which|while|will|with|word|work|would|year|your|his|her|him|they|we|he|she|is|am|be|do|go|to|of|in|on|at|by|up|as|an|a)/i.test(t))
-    return 'en-US';
-  // Vietnamese-exclusive patterns
-  if (/ngh|nh[aeiou]|[aeiou]nh|kh[aeiou]|gi[aeiou]|nuoc|khong|nhung|nhieu|duoc|trong|minh|anh|em|chi|con|cua/i.test(t))
-    return 'vi-VN';
-  return 'en-US';
+  // No tone marks (Thanh, lanh, khong ...): if every word is a valid
+  // Vietnamese syllable shape, treat it as Vietnamese.
+  const words = t.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (!words.length) return 'vi-VN';
+  const VI_SYL = /^(ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnpqrstvx])?[aeiouy]{1,3}(ng|nh|ch|[cmnpt])?$/;
+  const EN_ONLY = /^(the|you|she|see|too|use|bye|boy|toy|key|buy|pay|i)$/;
+  const allVi = words.every(w => VI_SYL.test(w) && !EN_ONLY.test(w));
+  return allVi ? 'vi-VN' : 'en-US';
 }
 
 // Split mixed-language text into segments
@@ -494,44 +495,60 @@ function speakSegments(text) {
   function next() {
     if (idx >= segs.length) return;
     const s = segs[idx++];
-    const u = new SpeechSynthesisUtterance(s.text);
-    u.lang = s.lang; u.rate = 0.85; u.pitch = 1.0;
+    const u = makeUtter(s.text, s.lang);
     u.onend = next;
     window.speechSynthesis.speak(u);
   }
   next();
 }
 
+// ── Explicit voice selection ──
+// Setting only u.lang is not enough: iOS Safari / Chrome may fall back to the
+// default (English) voice for unaccented words like "trao". Pick a real voice.
+let VOICES = [];
+function loadVoices() { try { VOICES = window.speechSynthesis.getVoices() || []; } catch(_) { VOICES = []; } }
+if (window.speechSynthesis) {
+  loadVoices();
+  window.speechSynthesis.onvoiceschanged = loadVoices;
+}
+function pickVoice(lang) {
+  if (!VOICES.length) loadVoices();
+  const base = (lang || '').toLowerCase().split('-')[0];
+  const norm = v => (v.lang || '').toLowerCase().replace('_', '-');
+  const cands = VOICES.filter(v => norm(v).split('-')[0] === base);
+  if (!cands.length) return null;
+  return cands.find(v => norm(v) === lang.toLowerCase() && v.localService)
+      || cands.find(v => norm(v) === lang.toLowerCase())
+      || cands[0];
+}
+function makeUtter(text, lang) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const v = pickVoice(lang);
+  if (v) u.voice = v;
+  u.rate = 0.85; u.pitch = 1.0;
+  return u;
+}
+
 function speak(text, lang) {
   if (!TTS || !window.speechSynthesis) return;
   window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang || detectLang(text);
-  u.rate = 0.85; u.pitch = 1.0;
-  window.speechSynthesis.speak(u);
+  window.speechSynthesis.speak(makeUtter(text, lang || detectLang(text)));
 }
 
-function speakFront(text, lang) {
-  if (!TTS || !window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang || detectLang(text);
-  u.rate = 0.85; u.pitch = 1.0;
-  window.speechSynthesis.speak(u);
-}
 function speakFront(e) {
   e && e.stopPropagation();
   if (!curWord) return;
   const txt = DIR === 'viet2jp' ? curWord.viet : curWord.meaning;
   // Front is usually single-language, use simple speak
-  speak(txt, detectLang(txt));
+  speak(txt, DIR === 'viet2jp' ? 'vi-VN' : detectLang(txt));
 }
 function speakBack(e) {
   e && e.stopPropagation();
   if (!curWord) return;
   const txt = DIR === 'viet2jp' ? curWord.meaning : curWord.viet;
   // Back may be multi-language (e.g. "説明する / Explain")
-  speakSegments(txt);
+  if (DIR === 'viet2jp') speakSegments(txt); else speak(txt, 'vi-VN');
 }
 
 // ═══════════════════════════════════════════════════
@@ -972,7 +989,7 @@ function showCard() {
   document.getElementById('btns').classList.remove('on');
 
   // Auto-speak front
-  setTimeout(() => speak(front, detectLang(front)), 300); // front: single lang
+  setTimeout(() => speak(front, DIR === 'viet2jp' ? 'vi-VN' : detectLang(front)), 300); // front: single lang
 
   // Show similar words
   renderSimilar(curWord);
@@ -1035,7 +1052,7 @@ function previewSimilar(id, e) {
   e && e.stopPropagation();
   const w = words.find(x => x.id === id);
   if (!w) return;
-  speak(w.viet, detectLang(w.viet));
+  speak(w.viet, 'vi-VN');
 
   // Show preview overlay
   const existing = document.getElementById('preview-ov');
@@ -1056,7 +1073,7 @@ function previewSimilar(id, e) {
         font-size:1.1rem;cursor:pointer;color:var(--muted);">✕</button>
       <div style="text-align:center;padding:8px 0 16px;">
         <div style="font-size:1.5rem;font-weight:700;color:var(--red);margin-bottom:8px;">${esc(w.viet)}</div>
-        <button onclick="speak('${w.viet.replace(/'/g,"\\'")}', detectLang('${w.viet.replace(/'/g,"\\'")}'))"
+        <button onclick="speak('${w.viet.replace(/'/g,"\\'")}', 'vi-VN')"
           style="border:none;background:none;font-size:1rem;cursor:pointer;margin-bottom:8px;">🔊</button>
         <div style="font-size:1rem;color:#333;margin-bottom:6px;">${esc(w.meaning)}</div>
         ${w.note ? `<div style="font-size:.78rem;color:var(--muted);margin-top:4px;">📝 ${esc(w.note)}</div>` : ''}
@@ -1269,7 +1286,7 @@ function renderList() {
 function speakWord(id, e) {
   e && e.stopPropagation();
   const w = words.find(x => x.id === id);
-  if (w) { speak(w.viet, detectLang(w.viet)); }
+  if (w) { speak(w.viet, 'vi-VN'); }
 }
 
 function delWord(id, e) {
