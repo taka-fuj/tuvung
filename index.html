@@ -856,6 +856,7 @@ function importState(file) {
       syncNid();
       stateSave();
       updHdr(); initSRS();
+      renderStats(); renderList(); renderPend(); renderCheck();
       const dt = new Date(state.ts).toLocaleDateString('ja-JP');
       const wc = state.words ? state.words.length : '?';
       showToast(`✅ 復元完了 — ${wc}語 (${dt})`);
@@ -1560,49 +1561,67 @@ function bulkParse() {
   rows = rows.filter(r => r.v);
   if (!rows.length) { showToast('⚠️ 1行も読み取れませんでした'); return; }
 
-  // Flag rows that already exist, exactly or ignoring diacritics
+  // Compare against EVERY word sharing the tone-stripped key, not just the first.
+  //   same : identical spelling already registered  -> cannot be selected
+  //   typo : tone differs but the meaning overlaps  -> probably a misspelling, off
+  //   near : tone differs, different meaning        -> a different word, on
+  const spell = t => String(t).normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
   const byKey = new Map();
   words.forEach(w => {
-    const key = normViet(w.viet).trim();
-    if (!byKey.has(key)) byKey.set(key, w);
+    const key = mKey(w.viet);
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(w);
   });
   const seen = new Set();
   rows.forEach(r => {
-    const key = normViet(r.v).trim();
-    const hit = byKey.get(key);
-    r.dup  = hit ? (hit.viet.trim() === r.v.trim() ? 'same' : 'near') : '';
-    r.dupW = hit ? hit.viet + ' = ' + hit.meaning : '';
-    if (seen.has(key)) { r.dup = 'same'; r.dupW = '（この貼り付け内で重複）'; }
-    seen.add(key);
-    r.use = !r.dup;
+    const bucket = byKey.get(mKey(r.v)) || [];
+    const parts = new Set(mParts(r.m));
+    const same = bucket.find(w => spell(w.viet) === spell(r.v));
+    const typo = bucket.find(w => mParts(w.meaning).some(x => parts.has(x)));
+    r.dup  = same ? 'same' : typo ? 'typo' : bucket.length ? 'near' : '';
+    const show = same ? [same] : typo ? [typo] : bucket;
+    r.dupW = show.map(w => w.viet + ' = ' + w.meaning).join(' ／ ');
+    if (!same && seen.has(spell(r.v))) { r.dup = 'same'; r.dupW = '（この貼り付け内で重複）'; }
+    seen.add(spell(r.v));
+    r.use = !r.dup || r.dup === 'near';
   });
 
   _bulkRows = rows;
   bulkPreview();
 }
 
+// Update only the counters: rebuilding the list would throw the scroll back to the top.
+function bulkToggle(i, on) {
+  const r = _bulkRows[i];
+  if (!r || r.dup === 'same') return;
+  r.use = on;
+  const n = _bulkRows.filter(x => x.use).length;
+  document.getElementById('bulk-cnt').textContent = n + '件';
+  document.getElementById('bulk-go').textContent = n + '件を未確認として追加';
+}
+
 function bulkPreview() {
   const on = _bulkRows.filter(r => r.use).length;
   document.getElementById('bulk-prev').innerHTML = `
     <div style="margin-top:9px;font-size:.74rem;color:#666;">
-      ${_bulkRows.length}件を読み取り / <b>${on}件</b>を登録対象
+      ${_bulkRows.length}件を読み取り / <b id="bulk-cnt">${on}件</b>を登録対象${_bulkRows.some(r => r.dup === 'same') ? `（登録済み${_bulkRows.filter(r => r.dup === 'same').length}件は除外）` : ''}
     </div>
     <div style="max-height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;margin-top:6px;">
       ${_bulkRows.map((r, i) => `
         <label style="display:flex;gap:7px;align-items:flex-start;padding:7px 8px;
-                      border-bottom:1px solid var(--line);${r.dup ? 'background:#fff8e1;' : ''}">
-          <input type="checkbox" ${r.use ? 'checked' : ''} onchange="_bulkRows[${i}].use=this.checked;bulkPreview()"
+                      border-bottom:1px solid var(--line);${r.dup === 'same' ? 'background:#f0f0f0;opacity:.55;' : r.dup ? 'background:#fff8e1;' : ''}">
+          <input type="checkbox" ${r.use ? 'checked' : ''} ${r.dup === 'same' ? 'disabled' : ''} onchange="bulkToggle(${i},this.checked)"
                  style="margin-top:3px;flex-shrink:0;">
           <span style="flex:1;min-width:0;">
             <span style="font-size:.84rem;font-weight:600;">${esc(r.v)}</span>
             <span style="font-size:.72rem;color:#666;"> — ${esc(r.m) || '<i>意味なし</i>'}</span>
             ${r.dup ? `<div style="font-size:.66rem;color:#a06000;">
-                        ${r.dup === 'same' ? '⚠️ 登録済み' : '⚠️ 声調違いの既存語あり'}: ${esc(r.dupW)}</div>` : ''}
+                        ${r.dup === 'same' ? '登録済み（追加しません）' : r.dup === 'typo' ? '⚠️ 綴り違いの可能性' : 'ℹ️ 声調違いの別語あり'}: ${esc(r.dupW)}</div>` : ''}
           </span>
         </label>`).join('')}
     </div>
     <div class="bulk-row">
-      <button onclick="bulkCommit()" style="background:var(--green);">${on}件を未確認として追加</button>
+      <button id="bulk-go" onclick="bulkCommit()" style="background:var(--green);">${on}件を未確認として追加</button>
       <button onclick="bulkClear()" style="background:var(--line);color:#333;">クリア</button>
     </div>`;
 }
@@ -1615,7 +1634,7 @@ function bulkClear() {
 
 // Bulk-added words land unconfirmed, so they pass through the existing review queue.
 function bulkCommit() {
-  const sel = _bulkRows.filter(r => r.use);
+  const sel = _bulkRows.filter(r => r.use && r.dup !== 'same');
   if (!sel.length) { showToast('⚠️ 登録対象がありません'); return; }
   syncNid();
   sel.forEach(r => words.push({
