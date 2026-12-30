@@ -207,6 +207,13 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
 .syq-x div{display:flex;gap:8px;align-items:flex-start;padding:4px 0;}
 .syq-x b{flex:0 0 38%;} .syq-x span{flex:1;color:#555;}
 .syq-x button{border:none;background:none;font-size:.9rem;cursor:pointer;padding:0 2px;}
+.lk-g{display:grid;grid-template-columns:2fr 3fr;gap:9px 12px;margin-top:12px;}
+.lk{min-height:56px;padding:8px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);
+  font-family:inherit;cursor:pointer;word-break:break-word;}
+.lk-v{font-size:1.1rem;font-weight:700;color:var(--red);} .lk-m{font-size:.8rem;line-height:1.35;}
+.lk.on{border-color:#2980b9;background:#e8f2fa;} .lk.ng{border-color:var(--red);background:#fde8e8;}
+.lk.ok{border-color:var(--green);background:#e6f4ec;color:var(--green);}
+.lk.ok::before{content:attr(data-n)'. ';font-size:.75rem;font-weight:400;}
 .syq-n{width:100%;margin-top:14px;padding:12px;border:none;border-radius:10px;background:var(--red);color:#fff;
   font-family:inherit;font-size:.88rem;font-weight:600;cursor:pointer;}
 </style>
@@ -237,7 +244,7 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
   <div class="ctrl-row">
     <button id="btn-recent" class="ctrl-btn" onclick="toggleRecent()">🆕 直近2週間</button>
     <button class="ctrl-btn" onclick="synStart()">🧩 類義語テスト</button>
-    <button class="ctrl-btn" onclick="toneStart()">🎵 声調テスト</button>
+    <button class="ctrl-btn" onclick="toneStart()">🎵 似た単語</button>
   </div>
   <!-- Progress -->
   <div class="srs-top">
@@ -1840,64 +1847,172 @@ function synStart(only) {
   quizOpen('🧩 類義語テスト', shuf(pick).map(g => synMake(g, all)), synStart);
 }
 
-// Tone quiz: words spelled the same once tone and vowel marks are dropped.
-// Built from the vault each time, so new words join in by themselves.
-function toneGroups() {
-  const by = new Map();
-  words.forEach(w => {
-    if (!w.confirmed || !w.meaning.trim() || /\n/.test(w.viet.trim())) return;
-    const k = mKey(w.viet);
-    if (k === 'ngung tim') return;   // ngừng tim and ngưng tim mean the same
-    if (!by.has(k)) by.set(k, []);
-    by.get(k).push(w);
+// Look-alike quiz: words whose tones match (or nearly) and whose spelling differs
+// by a letter or so, but which mean different things. Built from the vault each
+// time, so new words join in by themselves.
+const LK_ONSET = [['ch', 'tr'], ['s', 'x'], ['d', 'gi', 'r', 'v'], ['d', 'đ'], ['l', 'n'], ['c', 'k', 'q', 'qu', 'kh', 'g'],
+  ['t', 'th'], ['b', 'p', 'ph'], ['n', 'nh', 'ng', 'ngh'], ['g', 'gh', 'ng'], ['c', 'ch'], ['t', 'tr'], ['m', 'n']];
+
+function lkParse(v) {
+  return v.toLowerCase().normalize('NFD').split(/[^\p{L}\p{M}]+/u).filter(Boolean).map(x => {
+    const tone = (x.match(/[\u0300\u0301\u0303\u0309\u0323]/) || [''])[0];
+    const base = x.replace(/[\u0300\u0301\u0303\u0309\u0323]/g, '').normalize('NFC');
+    const [, on = '', rime] = base.match(VN_ONSET);
+    return { on, rime, bare: normViet(rime), tone, id: base + tone };
   });
-  const out = [];
-  by.forEach((l, k) => {
-    const ws = [], seen = new Set(), used = new Set();
-    l.forEach(w => {
-      const id = hvKey(w.viet).join(' '), ps = mParts(w.meaning);
-      if (seen.has(id) || ps.some(x => used.has(x))) return;   // same word, or same meaning: no single answer
-      seen.add(id); ps.forEach(x => used.add(x));
-      ws.push({ v: w.viet.trim().replace(/^\p{Lu}(?=\p{Ll}|$)/u, c => c.toLowerCase()), n: w.meaning });
-    });
-    if (ws.length > 1) out.push({ k: 'T:' + k, ja: ws.map(x => x.v).join(' / '), ws });
+}
+
+function lkLev(a, b) {
+  let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const c = [i];
+    for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = c;
+  }
+  return p[b.length];
+}
+
+// 0 = identical. A different tone costs more than a different vowel mark, so
+// words that share the tone are preferred.
+function lkSyl(a, b) {
+  if (a.id === b.id) return 0;
+  let d = a.tone === b.tone ? 0 : 0.7;
+  if (a.on !== b.on) d += LK_ONSET.some(g => g.includes(a.on) && g.includes(b.on)) ? 0.6 : 1;
+  if (a.rime !== b.rime) d += a.bare === b.bare ? 0.4 : lkLev(a.bare, b.bare) * 0.7;
+  return d;
+}
+
+function lkDist(a, b) {
+  if (a.length !== b.length) return 9;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) { d += lkSyl(a[i], b[i]); if (d > 2) return 9; }
+  return d;
+}
+
+function lkMean(m) {
+  return m.replace(/[（(〔].*?[）)〕]/g, ' ').split(/[/／|,、・;；⏎\n]/)
+    .map(x => x.trim().toLowerCase().replace(/^(to|a|an|the) /, '').replace(/^〜(を|に|の|が)?/, '')).filter(Boolean);
+}
+
+function lkPool() {
+  const seen = new Set(), out = [];
+  words.forEach(w => {
+    const v = w.viet.trim();
+    if (!w.confirmed || !w.meaning.trim() || /[\n/+.…]/.test(v)) return;
+    const syl = lkParse(v), id = hvKey(v).join(' ');
+    if (!syl.length || syl.length > 3 || seen.has(id) || syl.some(x => isLoan(normViet(x.id)))) return;
+    if (w.meaning.toLowerCase().includes(v.toLowerCase()) && v.length > 2) return;   // the meaning gives it away
+    seen.add(id);
+    out.push({ v: v.replace(/^\p{Lu}(?=\p{Ll}|$)/u, c => c.toLowerCase()), n: w.meaning.trim(), syl, id, mean: lkMean(w.meaning) });
   });
   return out;
 }
 
-// Alternates listening (sound → spelling) with meaning → spelling and spelling → meaning.
-function toneMake(g, i) {
-  const four = shuf(g.ws).slice(0, 4), a = four[0];
-  const kind = ['hear', 'mean', 'read'][i % 3];
-  if (kind === 'hear' && TTS && window.speechSynthesis) return { g, ans: a.v, hear: a.v, opts: shuf(four).map(x => x.v) };
-  if (kind === 'read') return { g, ans: a.n, word: a.v, opts: shuf(four).map(x => x.n) };
-  return { g, ans: a.v, mean: a.n, opts: shuf(four).map(x => x.v) };
+const LK_SAME = [['chữa', 'sửa'], ['ngừng tim', 'ngưng tim']].map(p => p.map(x => hvKey(x).join(' ')));
+let _lkSyn = null;
+function lkSame(a, b) {   // could both be right?
+  if (!_lkSyn) _lkSyn = SYN.map(g => new Set(g.ws.map(x => hvKey(x.v).join(' '))));
+  return LK_SAME.some(p => p.includes(a.id) && p.includes(b.id)) || a.mean.some(x => b.mean.includes(x)) || _lkSyn.some(g => g.has(a.id) && g.has(b.id));
 }
 
+function lkGroup(t, pool) {
+  const max = t.syl.length === 1 ? 1.1 : 1.5;
+  const near = pool.map(x => [x === t ? 9 : lkDist(t.syl, x.syl), Math.random(), x]).filter(x => x[0] <= max)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const ws = [t];
+  for (const [, , x] of near) {
+    if (!ws.some(y => lkSame(x, y))) ws.push(x);
+    if (ws.length === 4) break;
+  }
+  return ws.length < 3 ? null : { k: 'L:' + t.id, ja: ws.map(x => x.v).join(' / '), ws };
+}
+
+const LK_LEN = 5;   // sets per round, 3–4 words each
+
 function toneStart(only) {
-  const all = toneGroups();
-  const pick = quizPick(only ? all.filter(g => only.includes(g.ja)) : all);
-  if (!pick.length) { showToast('⚠️ 声調違いの組がありません'); return; }
-  quizOpen('🎵 声調テスト', shuf(pick).map(toneMake), toneStart);
+  if (only) { quizOpen(LK_TITLE, shuf(SY.qs.filter(q => only.includes(q.g.ja))).map(q => lkMake(q.g)), toneStart, LK_LEN + '組'); return; }
+  const pool = lkPool(), qs = [], used = new Set();
+  for (const { x } of quizPick(pool.map(x => ({ k: 'L:' + x.id, x })), 9999)) {
+    if (used.has(x.id)) continue;
+    const g = lkGroup(x, pool);
+    if (!g || g.ws.some(y => used.has(y.id))) continue;
+    g.ws.forEach(y => used.add(y.id));   // no word twice in one round
+    qs.push(g);
+    if (qs.length === LK_LEN) break;
+  }
+  if (!qs.length) { showToast('⚠️ 似た単語の組がありません'); return; }
+  quizOpen(LK_TITLE, qs.map(lkMake), toneStart, LK_LEN + '組');
+}
+const LK_TITLE = '🎵 似た単語テスト';
+
+// Left column: words. Right column: the same words' meanings, shuffled.
+function lkMake(g) {
+  const n = g.ws.map((_, i) => i);
+  let R = shuf(n);
+  const L = shuf(n);
+  if (R.every((x, i) => x === L[i])) R = [...R.slice(1), R[0]];
+  return { g, match: true, L, R, sel: null, got: new Set(), bad: 0 };
+}
+
+function lkHtml(q) {
+  const b = (side, i, t) => `<button class="lk ${side === 'L' ? 'lk-v' : 'lk-m'}" id="lk${side}${i}" onclick="lkTap('${side}',${i})">${esc(t)}</button>`;
+  return `<div class="syq-q">綴りの似た語と意味を組み合わせてください</div>
+    <div class="lk-g">${q.L.map((l, k) => b('L', l, q.g.ws[l].v) + b('R', q.R[k], q.g.ws[q.R[k]].n)).join('')}</div>
+    <div id="synx"></div>`;
+}
+
+function lkTap(side, i) {
+  const q = SY.qs[SY.i], el = (s, k) => document.getElementById('lk' + s + k);
+  if (SY.done || q.got.has(i)) { if (side === 'L') speak(q.g.ws[i].v, 'vi-VN'); return; }
+  if (side === 'L') speak(q.g.ws[i].v, 'vi-VN');
+  const was = q.sel;
+  if (was) el(was.side, was.i).classList.remove('on');
+  if (!was || was.side === side) {          // first tap, or changed their mind
+    q.sel = was && was.i === i ? null : { side, i };
+    if (q.sel) el(side, i).classList.add('on');
+    return;
+  }
+  q.sel = null;
+  const pair = [el('L', i), el('R', i), el(was.side, was.i), el(side, i)];
+  if (was.i !== i) {
+    q.bad++;
+    pair.slice(2).forEach(x => { x.classList.add('ng'); setTimeout(() => x.classList.remove('ng'), 600); });
+    return;
+  }
+  q.got.add(i);
+  pair.slice(0, 2).forEach(x => { x.classList.remove('ng'); x.classList.add('ok'); x.dataset.n = q.got.size; });
+  if (q.got.size < q.g.ws.length) return;
+  SY.done = true;
+  quizScore(q, !q.bad);
+  document.getElementById('synx').innerHTML = `<div class="syq-x"><strong>${q.bad ? `💪 完成（間違い${q.bad}回）` : '⭕ 全問正解'}</strong>
+      ${q.g.ws.map((x, k) => `<div><button onclick="speak(SY.qs[SY.i].g.ws[${k}].v,'vi-VN')">🔊</button><b>${esc(x.v)}</b><span>${esc(x.n)}</span></div>`).join('')}</div>
+    <button class="syq-n" onclick="SY.i++;synRender()">${SY.i + 1 < SY.qs.length ? '次へ →' : '結果を見る'}</button>`;
+  document.querySelector('#synx .syq-n').scrollIntoView({ block: 'nearest' });
+}
+
+function quizScore(q, ok) {
+  const rec = MEM['yq'] || (MEM['yq'] = {});
+  const key = q.g.k || q.g.ja;
+  const r = rec[key] || (rec[key] = [0, 0]);
+  r[ok ? 0 : 1]++;
+  if (ok) SY.ok++; else SY.miss.push(q.g.ja);
+  stateSave();
 }
 
 // Groups missed more often come up first.
-function quizPick(pool) {
+function quizPick(pool, n = SYN_LEN) {
   const rec = MEM['yq'] || (MEM['yq'] = {});
   const pri = g => { const [r, w] = rec[g.k || g.ja] || [0, 0]; return (r + w ? (w + 1) / (r + w + 2) : 0.6) + Math.random() * 0.5; };
-  return pool.map(g => [pri(g), g]).sort((a, b) => b[0] - a[0]).slice(0, SYN_LEN).map(x => x[1]);
+  return pool.map(g => [pri(g), g]).sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }
 
-function quizOpen(title, qs, again) {
-  SY = { title, qs, again, i: 0, ok: 0, miss: [], done: false };
+function quizOpen(title, qs, again, unit = SYN_LEN + '問') {
+  SY = { title, qs, again, unit, i: 0, ok: 0, miss: [], done: false };
   sv('syn', null);
   synRender();
 }
 
 function quizAsk(q) {
-  if (q.hear) return `聞こえた語は？<b><button style="border:none;background:none;font-size:2rem;cursor:pointer;" onclick="speak(SY.qs[SY.i].hear,'vi-VN')">🔊</button></b>タップでもう一度`;
-  if (q.word) return `この語の意味は？<b>${esc(q.word)}</b>`;
-  if (q.mean) return `この意味の語は？<b class="ja">${esc(q.mean)}</b>`;
   return q.base ? `次の語に最も近い意味の語は？<b>${esc(q.base)}</b>`
     : `${esc(q.g.ja)}<b class="ja">「${esc(q.ask)}」</b>に合う語は？`;
 }
@@ -1907,10 +2022,10 @@ function synRender() {
   if (SY.i >= SY.qs.length) {
     el.innerHTML = `<div class="syq" style="text-align:center;">
       <div style="font-size:2rem;">${SY.miss.length ? '💪' : '🎉'}</div>
-      <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">${SY.ok} / ${SY.qs.length} 問正解</div>
+      <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">${SY.ok} / ${SY.qs.length} ${SY.unit.slice(-1)}正解</div>
       ${SY.miss.length ? `<div class="syq-x" style="text-align:left;">間違えた組: ${SY.miss.map(esc).join('、')}</div>
         <button class="syq-n" style="background:#d68910;" onclick="SY.again(SY.miss)">間違えた組だけもう一度</button>` : ''}
-      <button class="syq-n" onclick="SY.again()">新しい${SYN_LEN}問</button>
+      <button class="syq-n" onclick="SY.again()">新しい${SY.unit}</button>
       <button class="syq-o" onclick="synClose()">復習に戻る</button>
     </div>`;
     return;
@@ -1918,14 +2033,13 @@ function synRender() {
   const q = SY.qs[SY.i];
   el.innerHTML = `<div class="syq-h"><span>${SY.title}　${SY.i + 1} / ${SY.qs.length}</span><button onclick="synClose()">■ 終了</button></div>
     <div class="syq">
-      <div class="syq-q">${quizAsk(q)}</div>
+      ${q.match ? lkHtml(q) : `<div class="syq-q">${quizAsk(q)}</div>
       ${q.opts.map((o, k) => `<button class="syq-o" onclick="synAns(${k})">${esc(o)}</button>`).join('')}
-      <div id="synx"></div>
+      <div id="synx"></div>`}
     </div>`;
   document.getElementById('v-syn').scrollTop = 0;
   SY.done = false;
-  const say = q.hear || q.word || q.base;
-  if (say) speak(say, 'vi-VN');
+  if (q.base) speak(q.base, 'vi-VN');
 }
 
 function synAns(k) {
@@ -1935,13 +2049,8 @@ function synAns(k) {
   document.querySelectorAll('#synwrap .syq > .syq-o').forEach((b, j) => {
     if (q.opts[j] === q.ans) b.classList.add('ok'); else if (j === k) b.classList.add('ng');
   });
-  const rec = MEM['yq'] || (MEM['yq'] = {});
-  const key = q.g.k || q.g.ja;
-  const r = rec[key] || (rec[key] = [0, 0]);
-  r[ok ? 0 : 1]++;
-  if (ok) SY.ok++; else SY.miss.push(q.g.ja);
-  stateSave();
-  speak(q.word || q.ans, 'vi-VN');
+  quizScore(q, ok);
+  speak(q.ans, 'vi-VN');
   document.getElementById('synx').innerHTML = `<div class="syq-x">
       <strong>${ok ? '⭕ 正解' : '❌ 正解は ' + esc(q.ans)}${q.g.k ? '' : '　— ' + esc(q.g.ja)}</strong>
       ${q.g.ws.map((x, i) => `<div><button onclick="speak(SY.qs[SY.i].g.ws[${i}].v,'vi-VN')">🔊</button><b>${esc(x.v)}</b><span>${esc(x.n)}</span></div>`).join('')}
