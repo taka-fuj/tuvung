@@ -237,6 +237,7 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
   <div class="ctrl-row">
     <button id="btn-recent" class="ctrl-btn" onclick="toggleRecent()">🆕 直近2週間</button>
     <button class="ctrl-btn" onclick="synStart()">🧩 類義語テスト</button>
+    <button class="ctrl-btn" onclick="toneStart()">🎵 声調テスト</button>
   </div>
   <!-- Progress -->
   <div class="srs-top">
@@ -1830,17 +1831,75 @@ function synMake(g, all) {
   return { g, ans: ans.v, base: base.v, opts: shuf([ans.v, ...[...new Set(other)].slice(0, 3)]) };
 }
 
-// MEM.yq[group] = [right, wrong]; groups missed more often come up first.
+// MEM.yq[group] = [right, wrong].
 function synStart(only) {
   const all = synGroups();
-  const rec = MEM['yq'] || (MEM['yq'] = {});
-  const pri = g => { const [r, w] = rec[g.ja] || [0, 0]; return (r + w ? (w + 1) / (r + w + 2) : 0.6) + Math.random() * 0.5; };
   const pool = only ? all.filter(g => only.includes(g.ja)) : all;
-  const pick = pool.map(g => [pri(g), g]).sort((a, b) => b[0] - a[0]).slice(0, SYN_LEN).map(x => x[1]);
+  const pick = quizPick(pool);
   if (pick.length < 1 || all.length < 4) { showToast('⚠️ 類義語の組が足りません'); return; }
-  SY = { qs: shuf(pick).map(g => synMake(g, all)), i: 0, ok: 0, miss: [], done: false };
+  quizOpen('🧩 類義語テスト', shuf(pick).map(g => synMake(g, all)), synStart);
+}
+
+// Tone quiz: words spelled the same once tone and vowel marks are dropped.
+// Built from the vault each time, so new words join in by themselves.
+function toneGroups() {
+  const by = new Map();
+  words.forEach(w => {
+    if (!w.confirmed || !w.meaning.trim() || /\n/.test(w.viet.trim())) return;
+    const k = mKey(w.viet);
+    if (k === 'ngung tim') return;   // ngừng tim and ngưng tim mean the same
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(w);
+  });
+  const out = [];
+  by.forEach((l, k) => {
+    const ws = [], seen = new Set(), used = new Set();
+    l.forEach(w => {
+      const id = hvKey(w.viet).join(' '), ps = mParts(w.meaning);
+      if (seen.has(id) || ps.some(x => used.has(x))) return;   // same word, or same meaning: no single answer
+      seen.add(id); ps.forEach(x => used.add(x));
+      ws.push({ v: w.viet.trim().replace(/^\p{Lu}(?=\p{Ll}|$)/u, c => c.toLowerCase()), n: w.meaning });
+    });
+    if (ws.length > 1) out.push({ k: 'T:' + k, ja: ws.map(x => x.v).join(' / '), ws });
+  });
+  return out;
+}
+
+// Alternates listening (sound → spelling) with meaning → spelling and spelling → meaning.
+function toneMake(g, i) {
+  const four = shuf(g.ws).slice(0, 4), a = four[0];
+  const kind = ['hear', 'mean', 'read'][i % 3];
+  if (kind === 'hear' && TTS && window.speechSynthesis) return { g, ans: a.v, hear: a.v, opts: shuf(four).map(x => x.v) };
+  if (kind === 'read') return { g, ans: a.n, word: a.v, opts: shuf(four).map(x => x.n) };
+  return { g, ans: a.v, mean: a.n, opts: shuf(four).map(x => x.v) };
+}
+
+function toneStart(only) {
+  const all = toneGroups();
+  const pick = quizPick(only ? all.filter(g => only.includes(g.ja)) : all);
+  if (!pick.length) { showToast('⚠️ 声調違いの組がありません'); return; }
+  quizOpen('🎵 声調テスト', shuf(pick).map(toneMake), toneStart);
+}
+
+// Groups missed more often come up first.
+function quizPick(pool) {
+  const rec = MEM['yq'] || (MEM['yq'] = {});
+  const pri = g => { const [r, w] = rec[g.k || g.ja] || [0, 0]; return (r + w ? (w + 1) / (r + w + 2) : 0.6) + Math.random() * 0.5; };
+  return pool.map(g => [pri(g), g]).sort((a, b) => b[0] - a[0]).slice(0, SYN_LEN).map(x => x[1]);
+}
+
+function quizOpen(title, qs, again) {
+  SY = { title, qs, again, i: 0, ok: 0, miss: [], done: false };
   sv('syn', null);
   synRender();
+}
+
+function quizAsk(q) {
+  if (q.hear) return `聞こえた語は？<b><button style="border:none;background:none;font-size:2rem;cursor:pointer;" onclick="speak(SY.qs[SY.i].hear,'vi-VN')">🔊</button></b>タップでもう一度`;
+  if (q.word) return `この語の意味は？<b>${esc(q.word)}</b>`;
+  if (q.mean) return `この意味の語は？<b class="ja">${esc(q.mean)}</b>`;
+  return q.base ? `次の語に最も近い意味の語は？<b>${esc(q.base)}</b>`
+    : `${esc(q.g.ja)}<b class="ja">「${esc(q.ask)}」</b>に合う語は？`;
 }
 
 function synRender() {
@@ -1850,24 +1909,23 @@ function synRender() {
       <div style="font-size:2rem;">${SY.miss.length ? '💪' : '🎉'}</div>
       <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">${SY.ok} / ${SY.qs.length} 問正解</div>
       ${SY.miss.length ? `<div class="syq-x" style="text-align:left;">間違えた組: ${SY.miss.map(esc).join('、')}</div>
-        <button class="syq-n" style="background:#d68910;" onclick="synStart(SY.miss)">間違えた組だけもう一度</button>` : ''}
-      <button class="syq-n" onclick="synStart()">新しい${SYN_LEN}問</button>
+        <button class="syq-n" style="background:#d68910;" onclick="SY.again(SY.miss)">間違えた組だけもう一度</button>` : ''}
+      <button class="syq-n" onclick="SY.again()">新しい${SYN_LEN}問</button>
       <button class="syq-o" onclick="synClose()">復習に戻る</button>
     </div>`;
     return;
   }
   const q = SY.qs[SY.i];
-  el.innerHTML = `<div class="syq-h"><span>🧩 類義語テスト　${SY.i + 1} / ${SY.qs.length}</span><button onclick="synClose()">■ 終了</button></div>
+  el.innerHTML = `<div class="syq-h"><span>${SY.title}　${SY.i + 1} / ${SY.qs.length}</span><button onclick="synClose()">■ 終了</button></div>
     <div class="syq">
-      <div class="syq-q">${q.base
-        ? `次の語に最も近い意味の語は？<b>${esc(q.base)}</b>`
-        : `${esc(q.g.ja)}<b class="ja">「${esc(q.ask)}」</b>に合う語は？`}</div>
+      <div class="syq-q">${quizAsk(q)}</div>
       ${q.opts.map((o, k) => `<button class="syq-o" onclick="synAns(${k})">${esc(o)}</button>`).join('')}
       <div id="synx"></div>
     </div>`;
   document.getElementById('v-syn').scrollTop = 0;
   SY.done = false;
-  if (q.base) speak(q.base, 'vi-VN');
+  const say = q.hear || q.word || q.base;
+  if (say) speak(say, 'vi-VN');
 }
 
 function synAns(k) {
@@ -1878,14 +1936,15 @@ function synAns(k) {
     if (q.opts[j] === q.ans) b.classList.add('ok'); else if (j === k) b.classList.add('ng');
   });
   const rec = MEM['yq'] || (MEM['yq'] = {});
-  const r = rec[q.g.ja] || (rec[q.g.ja] = [0, 0]);
+  const key = q.g.k || q.g.ja;
+  const r = rec[key] || (rec[key] = [0, 0]);
   r[ok ? 0 : 1]++;
   if (ok) SY.ok++; else SY.miss.push(q.g.ja);
   stateSave();
-  speak(q.ans, 'vi-VN');
+  speak(q.word || q.ans, 'vi-VN');
   document.getElementById('synx').innerHTML = `<div class="syq-x">
-      <strong>${ok ? '⭕ 正解' : '❌ 正解は ' + esc(q.ans)}　— ${esc(q.g.ja)}</strong>
-      ${q.g.ws.map(x => `<div><button onclick="speak('${x.v}','vi-VN')">🔊</button><b>${esc(x.v)}</b><span>${esc(x.n)}</span></div>`).join('')}
+      <strong>${ok ? '⭕ 正解' : '❌ 正解は ' + esc(q.ans)}${q.g.k ? '' : '　— ' + esc(q.g.ja)}</strong>
+      ${q.g.ws.map((x, i) => `<div><button onclick="speak(SY.qs[SY.i].g.ws[${i}].v,'vi-VN')">🔊</button><b>${esc(x.v)}</b><span>${esc(x.n)}</span></div>`).join('')}
     </div>
     <button class="syq-n" onclick="SY.i++;synRender()">${SY.i + 1 < SY.qs.length ? '次へ →' : '結果を見る'}</button>`;
   document.querySelector('#synx .syq-n').scrollIntoView({ block: 'nearest' });
