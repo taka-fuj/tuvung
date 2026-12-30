@@ -1745,6 +1745,50 @@ function ckBlank() {
   return words.filter(w => !w.q && (!w.meaning.trim() || /要確認|^\s*[?？]\s*$/.test(w.meaning)));
 }
 
+// ── Offline spelling check ──
+// A Vietnamese syllable is onset + rime + tone, and only a closed set of rimes
+// exists. Anything outside it is a typo or a loanword, no dictionary needed.
+const VN_RIMES = new Set(('a ac ach ai am an ang anh ao ap at au ay ăc ăm ăn ăng ăp ăt âc âm ân âng âp ât âu ây ' +
+  'e ec em en eng eo ep et ê êch êm ên ênh êp êt êu i ia ich iêc iêm iên iêng iêp iêt iêu im in inh ip it iu ' +
+  'o oa oac oach oai oam oan oang oanh oao oap oat oay oăc oăm oăn oăng oăt oc oe oen oeo oet oi om on ong ooc oong op ot ' +
+  'ô ôc ôi ôm ôn ông ôp ôt ơ ơi ơm ơn ơp ơt u ua uân uâng uât uây uc uê uêch uênh ui um un ung uôc uôi uôm uôn uông uôt uơ up ut ' +
+  'uy uya uych uyên uyêt uyn uynh uyp uyt uyu ư ưa ưc ưi ưm ưng ươc ươi ươm ươn ương ươp ươt ươu ưt ưu y yêm yên yêng yêt yêu').split(' '));
+const VN_ONSET = /^(ngh|ng|nh|gh|gi|kh|ph|qu|th|tr|ch|b|c|d|đ|g|h|k|l|m|n|p|r|s|t|v|x)?(.*)$/;
+
+// Returns '' when the syllable is well formed, otherwise the reason it is not.
+function vnSylErr(syl) {
+  const d = syl.toLowerCase().normalize('NFD');
+  const tones = d.match(/[\u0300\u0301\u0303\u0309\u0323]/g) || [];
+  if (tones.length > 1) return '声調記号が2つある';
+  const base = d.replace(/[\u0300\u0301\u0303\u0309\u0323]/g, '').normalize('NFC');
+  let [, on = '', rime] = base.match(VN_ONSET);
+  if (on === 'gi' && !VN_RIMES.has(rime)) { on = 'g'; rime = 'i' + rime; }   // gì, gìn
+  else if (on === 'qu' && !VN_RIMES.has(rime)) rime = 'u' + rime;           // quýt, quỳnh
+  else if (on === 'g' || on === 'ng' || on === 'c') {
+    if (/^[ieêy]/.test(rime)) return `「${on}」は i・e・ê の前では「${on === 'c' ? 'k' : on + 'h'}」`;
+  } else if ((on === 'gh' || on === 'ngh' || on === 'k') && !/^[ieêy]/.test(rime))
+    return `「${on}」は i・e・ê の前だけで使う`;
+  if (!VN_RIMES.has(rime)) return '存在しない母音・末子音の組み合わせ';
+  if (/(p|t|c|ch)$/.test(rime) && !/[\u0301\u0323]/.test(tones[0] || ''))
+    return '末尾が p・t・c・ch なら声調は sắc か nặng のみ';
+  return '';
+}
+
+// Spelling problems in a whole entry; [] when it looks fine.
+function vnSpellErrs(text) {
+  const errs = [];
+  if (/[ÐðƉɖ]/.test(text)) errs.push('「Đ」が見た目の似た別の文字になっている');
+  const syls = (text.replace(/[ÐƉ]/g, 'Đ').replace(/[ðɖ]/g, 'đ').match(/[\p{L}\p{M}]+/gu) || [])
+    .filter(s => !/^[A-Z]{1,4}$/.test(s));   // A / B placeholders, TP, VND
+  if (new Set(syls.map(s => s.toLowerCase())).size >= 3 && syls.every(s => /^[a-z]+$/i.test(s))) return errs.concat('声調記号が全体に抜けている疑い');
+  syls.forEach(s => { const e = vnSylErr(s); if (e) errs.push(`${s}：${e}`); });
+  return [...new Set(errs)];
+}
+
+function ckSpell() {
+  return words.filter(w => !w.q).map(w => ({ w, errs: vnSpellErrs(w.viet) })).filter(x => x.errs.length);
+}
+
 function dictURL(v) {
   return 'https://translate.google.com/?sl=vi&tl=ja&op=translate&text=' + encodeURIComponent(v);
 }
@@ -1829,13 +1873,13 @@ function toggleFlag(id) {
   showToast(w.f ? '🚩 要修正に入れました' : '🚩 解除しました');
 }
 
-function ckSection(title, groups, note, mergeable) {
+function ckSection(title, groups, note, mergeable, hints) {
   const cnt = groups.reduce((a, g) => a + g.length, 0);
   if (!cnt) return '';
   return `<div class="ck-sec">
     <h4>${title}<span class="ck-n">${cnt}語</span></h4>
     ${note ? `<div style="font-size:.68rem;color:#888;margin-bottom:6px;">${note}</div>` : ''}
-    ${groups.map(g => `<div class="ck-g">${mergeable && g.length > 1
+    ${groups.map((g, i) => `<div class="ck-g">${hints ? `<div class="ck-hint">${esc(hints[i])}</div>` : ''}${mergeable && g.length > 1
         ? '<div class="ck-hint">正しい方の「採用」を押すと、もう一方を統合して削除します。</div>' : ''
       }${g.map(w => ckRow(w, mergeable ? g : null)).join('')}</div>`).join('')}
   </div>`;
@@ -1854,10 +1898,14 @@ function renderCheck() {
   const self = ckSelfRef(), cl = ckClusters(), bl = ckBlank();
   const checked = words.filter(w => w.q).length;
 
+  const sp = ckSpell();
   const flagged = words.filter(w => w.f);
   const body =
     ckSection('🚩 要修正マーク', flagged.map(w => [w]),
       'その場で判断できなかった語です。次の検品用ファイルに優先して入ります。') +
+    ckSection('✏️ 綴りの誤りの疑い', sp.map(x => [x.w]),
+      'ベトナム語の綴りの規則に合わない語です。外来語や固有名詞なら「OK」で消えます。', false,
+      sp.map(x => x.errs.join(' ／ '))) +
     ckSection('⚠️ 綴り違い・重複の疑い', dup.hard,
       '声調を無視すると同じ綴りで、意味も重なっています。片方が誤記である可能性が高い組み合わせです。', true) +
     ckSection('📄 意味欄が別の見出し語', self.map(w => [w]),
