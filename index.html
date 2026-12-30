@@ -93,7 +93,7 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
 .c-hint{font-size:.72rem;color:var(--muted);}
 .c-back{display:none;flex-direction:column;gap:4px;align-items:center;}
 .c-meaning{font-size:.95rem;font-weight:500;}
-.c-note{font-size:.7rem;color:var(--blue);}
+.c-note{font-size:.7rem;color:var(--blue);white-space:pre-line;}
 .c-meta{font-size:.62rem;color:var(--muted);}
 .card.flipped .c-hint{display:none;}
 .card.flipped .c-back{display:flex;}
@@ -192,6 +192,23 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
 .mo-ac button{flex:1;padding:10px;border:none;border-radius:8px;font-family:inherit;font-size:.8rem;cursor:pointer;}
 .m-ok{background:var(--red);color:#fff;}
 .m-cl{background:var(--line);}
+#v-syn{padding-bottom:calc(84px + var(--sb));}
+.syq{background:#fff;border-radius:14px;box-shadow:0 3px 18px rgba(0,0,0,.08);padding:20px 16px;margin-top:10px;}
+.syq-h{font-size:.72rem;color:var(--muted);display:flex;justify-content:space-between;align-items:center;margin-top:10px;}
+.syq-h button{border:none;background:none;color:var(--red);font-family:inherit;font-size:.78rem;padding:6px;cursor:pointer;}
+.syq-q{font-size:.8rem;color:#555;text-align:center;line-height:1.6;}
+.syq-q b{display:block;font-size:1.35rem;color:var(--red);line-height:1.4;margin:4px 0;}
+.syq-q b.ja{font-size:1.02rem;color:var(--ink);}
+.syq-o{display:block;width:100%;margin-top:9px;padding:13px 10px;border:1px solid var(--line);border-radius:10px;
+  background:#fff;color:var(--ink);font-family:inherit;font-size:.95rem;cursor:pointer;}
+.syq-o.ok{background:#e6f4ec;border-color:var(--green);color:var(--green);font-weight:700;}
+.syq-o.ng{background:#fde8e8;border-color:var(--red);color:var(--red);}
+.syq-x{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;font-size:.78rem;line-height:1.5;}
+.syq-x div{display:flex;gap:8px;align-items:flex-start;padding:4px 0;}
+.syq-x b{flex:0 0 38%;} .syq-x span{flex:1;color:#555;}
+.syq-x button{border:none;background:none;font-size:.9rem;cursor:pointer;padding:0 2px;}
+.syq-n{width:100%;margin-top:14px;padding:12px;border:none;border-radius:10px;background:var(--red);color:#fff;
+  font-family:inherit;font-size:.88rem;font-weight:600;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -219,6 +236,7 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
   </div>
   <div class="ctrl-row">
     <button id="btn-recent" class="ctrl-btn" onclick="toggleRecent()">🆕 直近2週間</button>
+    <button class="ctrl-btn" onclick="synStart()">🧩 類義語テスト</button>
   </div>
   <!-- Progress -->
   <div class="srs-top">
@@ -324,6 +342,9 @@ header{background:var(--red);color:#fff;flex-shrink:0;padding:calc(10px + var(--
 <div id="v-check" class="view">
   <div class="pw"><div id="ckwrap"></div></div>
 </div>
+
+<!-- Synonym quiz -->
+<div id="v-syn" class="view"><div class="pw" id="synwrap"></div></div>
 
 <!-- Floating save button -->
 <button id="float-save" onclick="quickSave()"
@@ -577,7 +598,8 @@ function buildStateObj() {
     nn: { k: todayKey(), n: getNNew() },
     le: MEM['le'] || 0,
     ab: MEM['ab'] || [],
-    fx: MEM['fx'] || 0
+    fx: MEM['fx'] || 0,
+    yq: MEM['yq'] || {}
   };
 }
 
@@ -613,6 +635,7 @@ function applyStateObj(state) {
     if (state.nn && state.nn.k === todayKey()) MEM['nn'+todayKey()] = state.nn.n;
     if (state.le) MEM['le'] = state.le;
     if (state.ab) MEM['ab'] = state.ab;
+    MEM['yq'] = state.yq || {};
     MEM['fx'] = state.fx || 0;   // an older backup gets the later fixes again
     return true;
   } catch(e) { return false; }
@@ -964,8 +987,10 @@ function showCard() {
 
   document.getElementById('cfront').textContent = front;
   document.getElementById('cmean').textContent  = back;
-  document.getElementById('cnote').textContent  = curWord.note || '';
-  document.getElementById('cnote').style.display = curWord.note ? '' : 'none';
+  const kj = kanjiOf(curWord);
+  const noteTxt = [curWord.note, kj && '漢字: ' + kj].filter(Boolean).join('\n');
+  document.getElementById('cnote').textContent  = noteTxt;
+  document.getElementById('cnote').style.display = noteTxt ? '' : 'none';
   const meta = s ? `間隔${s.interval}日 EF${s.ef} 復習${s.reps}回` : '🆕 新規';
   const age  = curWord.ca
     ? `　登録${Math.max(0, Math.floor((Date.now() - curWord.ca) / 86400000))}日前` : '';
@@ -1081,6 +1106,7 @@ function previewSimilar(id, e) {
           style="border:none;background:none;font-size:1rem;cursor:pointer;margin-bottom:8px;">🔊</button>
         <div style="font-size:1rem;color:#333;margin-bottom:6px;">${esc(w.meaning)}</div>
         ${w.note ? `<div style="font-size:.78rem;color:var(--muted);margin-top:4px;">📝 ${esc(w.note)}</div>` : ''}
+        ${kanjiOf(w) ? `<div style="font-size:.78rem;color:var(--muted);margin-top:4px;">漢字: ${esc(kanjiOf(w))}</div>` : ''}
         <div style="font-size:.65rem;color:var(--muted);margin-top:8px;">${meta}</div>
       </div>
       <div style="display:flex;gap:8px;margin-top:4px;">
@@ -1235,7 +1261,7 @@ function freePlay() {
 // VIEWS
 // ═══════════════════════════════════════════════════
 function sv(name, el) {
-  ['srs','list','stats','pend','check'].forEach(n => {
+  ['srs','list','stats','pend','check','syn'].forEach(n => {
     document.getElementById('v-' + n).classList.toggle('on', n === name);
   });
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('on'));
@@ -1245,6 +1271,39 @@ function sv(name, el) {
   else if (name === 'stats') renderStats();
   else if (name === 'pend')  renderPend();
   else if (name === 'check') renderCheck();
+}
+
+// ═══════════════════════════════════════════════════
+// KANJI ORIGIN (漢越語) — shown under the note, never written into it
+// ═══════════════════════════════════════════════════
+// Same key for hoà/hòa and kỉ/kỷ: tone marks go to the end of each syllable.
+function hvKey(s) {
+  return s.toLowerCase().normalize('NFD').split(/[^\p{L}\p{M}]+/u).filter(Boolean).map(x => {
+    const tone = (x.match(/[\u0300\u0301\u0303\u0309\u0323]/) || [''])[0];
+    return x.replace(/[\u0300\u0301\u0303\u0309\u0323]/g, '').replace(/^([hklmst])i$/, '$1y') + tone;
+  });
+}
+const HV = new Map(`chứng minh=証明,ngoại hình=外形,chỉ trích=指摘,bảo tồn=保存,ảo giác=幻覚,hoa lư=華閭,đinh tiên hoàng=丁先皇,thể lực=体力,doanh số=営数,thành viên=成員,ưu điểm=優点,nhược điểm=弱点,gia đình=家庭,xuất hiện=出現,nông thôn=農村,thành phố=城舗,cá nhân=個人,tư nhân=私人,đô thị=都市,giải thích=解釈,tổng kết=総結,cảm hứng=感興,chiến dịch=戦役,đối tác=対作,hợp tác=合作,đối thủ=対手,cạnh tranh=競争,ý thức=意識,diện tích=面積,mục tiêu=目標,trách nhiệm=責任,lãng phí=浪費,dự án=予案,nghiên cứu=研究,thậm chí=甚至,lãnh đạo=領導,triều tiên=朝鮮,căn cứ=根拠,chiến lược=戦略,từ chức=辞職,nghĩa vụ=義務,quân sự=軍事,tiêu diệt=消滅,kế nhiệm=継任,đồng thời=同時,hiện diện=現面,cung cấp=供給,chân thành=真誠,định hình=定形,sáng chế=創製,tự hào=自豪,ảnh hưởng=影響,uy tín=威信,công ty=公司,pháp luật=法律,luật pháp=律法,truyền thông=伝通,chủ yếu=主要,tuy nhiên=雖然,bảo hộ=保護,xử lý=処理,tinh tế=精細,điều tra=調査,vinh danh=栄名,sáng kiến=創見,ý kiến=意見,tài năng=才能,định kỳ=定期,thể dục=体育,tập thể dục=習体育,chính sách=政策,chính xác=正確,y tế=医済,nghiêm trọng=厳重,nhập=入,xuất ngoại=出外,khủng bố=恐怖,chứng chỉ=証紙,tự tin=自信,cầu duyên=求縁,trị liệu=治療,đình công=停工,quân đội=軍隊,vi khuẩn=微菌,kết hợp=結合,nhất nhị tam tứ ngũ=一二三四五,tam giác=三角,thuận tiện=順便,vận động=運動,huấn luyện=訓練,huấn luyện viên=訓練員,tiến bộ=進歩,hoa cúc=花菊,thập kỷ=十紀,thập niên=十年,bí quyết=秘訣,cơ hội=機会,nhân viên=人員,gia vị=加味,hương vị=香味,lĩnh vực=領域,tranh cử=争挙,ám sát=暗殺,tổng thống=総統,phụ nữ=婦女,tân=新,hợp pháp=合法,bất hợp pháp=不合法,hội nghị=会議,hội thảo=会討,khủng hoảng=恐慌,môi giới=媒介,tiêu hóa=消化,tự do=自由,tâm lý=心理,tâm lý học=心理学,học thuật=学術,độc đáo=独到,tranh chấp=争執,phức tạp=複雑,bảo đảm=保担,đảm bảo=担保,huy chương=徽章,điều=条,khả năng=可能,báo động=報動,thống kê=統計,trực tuyến=直線,toàn diện=全面,sản xuất=産出,thỏa mãn=妥満,trung gian=中間,yếu tố=要素,hệ thống=系統,biên giới=辺界,cứu=救,cấp cứu=急救,ngộ độc=誤毒,độc lập=独立,phụ thuộc=附属,lý do=理由,hướng dẫn=向引,hướng dẫn viên=向引員,thực tập=実習,thần tượng=神像,tham gia=参加,vi phạm=違犯,nông nghiệp=農業,tai nạn=災難,giao thông=交通,ô nhiễm=汚染,hành vi=行為,quốc khánh=国慶,khai mạc=開幕,khai trương=開張,đối đầu=対頭,chính thức=正式,thành lập=成立,bất chấp=不執,tư cách=資格,chính phủ=政府,cống hiến=貢献,tự chủ=自主,vinh dự=栄誉,phấn khởi=奮起,thực hiện=実現,hiện thực hóa=現実化,tồn tại=存在,tăng trưởng=増長,lợi nhuận=利潤,thông qua=通過,quốc gia=国家,thảm họa=惨禍,liên tục=連続,môi trường=媒場,nguy cơ=危機,chủ quan=主観,khách quan=客観,toàn cầu=全球,bối cảnh=背景,hiện tượng=現象,thể hiện=体現,phúc lợi=福利,phát triển=発展,cấp bách=急迫,nỗ lực=努力,tích lũy=積累,ôn tập=温習,nhất trí=一致,toàn thể=全体,bảo vệ=保衛,phát biểu=発表,tương lai=将来,tận hưởng=尽享,không gian=空間,tác động=作動,đồng hành=同行,ưu tiên=優先,sứ mệnh=使命,hoàn hảo=完好,thịnh vượng=盛旺,công thức=公式,hài hòa=諧和,hiện đại=現代,tối ưu=最優,tư vấn=諮問,cầu nguyện=求願,di cư=移居,bắc bộ=北部,thất thường=失常,biến động=変動,tính cách=性格,bất thường=不常,thuận lợi=順利,bất lợi=不利,diễn biến=演変,nghiêm túc=厳粛,nhân tài=人才,tập trung=集中,giai đoạn=階段,quy mô=規模,cảnh báo=警報,hành động=行動,cấp thiết=急切,cụ thể=具体,quy trình=規程,cung ứng=供応,nhiên liệu=燃料,tái tạo=再造,trung hòa=中和,cải tiến=改進,tích hợp=積合,lợi ích=利益,thế hệ=世系,phát động=発動,thủ lĩnh=首領,khuyến khích=勧激,đơn giản=単簡,hậu quả=後果,nguyên tắc=原則,xác định=確定,phương châm=方針,xử thế=処世,tình hình=情形,tập đoàn=集団,đề xuất=提出,cộng đồng=共同,tiếp cận=接近,tổng thể=総体,tiên tiến=先進,hiệu quả=効果,tính năng=性能,hiệu suất=効率,tiên phong=先鋒,cơ bản=基本,điều kiện=条件,thực phẩm=食品,thực tế=実際,nguyên=原,nguyên chất=原質,bình quân=平均,thưởng=賞,khu vực=区域,linh hoạt=霊活,ứng phó=応付,kết quả=結果,nguyên đán=元旦,chức năng=職能,tác dụng=作用,thỏa thuận=妥順,viện trợ=援助,cao điểm=高点,sáng lập=創立,đồng sáng lập=同創立,chấp thuận=執順,động vật=動物,thành thị=城市,lộ trình=路程,đàm phán=談判,gia nhập=加入,mạo hiểm=冒険,ổn định=穏定,ẩn=隠,khẩn cấp=緊急,phi công=飛工,điều chỉnh=調整,đấu giá=闘価,tấn công=進攻,kết án=結案,tử hình=死刑,thoát nạn=脱難,lương thực=糧食,kinh dị=驚異,hoạt hình=活形,cảm giác=感覚,tài trợ=財助,năng lượng=能量,giám sát=監察,côn trùng=昆虫,công trường=工場,cổ phiếu=股票,cổ phần=股份,phá sản=破産,thông tin=通信,hâm mộ=歆慕,biểu tình=表情,hoảng loạn=慌乱,tái định cư=再定居,hoang phế=荒廃,cô đơn=孤単,tuyệt tác=絶作,hoàn mỹ=完美,tân dược=新薬,công khai=公開,thông cảm=通感,chức vụ=職務,xử phạt=処罰,trật tự=秩序,an toàn=安全,xuất sắc=出色,liên tiếp=連接,công suất=功率,tiêu thụ=消受,tự động=自動,mặc định=黙定,nội thất=内室,vận động viên=運動員,thạc sĩ=碩士,tiến sĩ=進士,kỹ năng=技能,vô cùng=無窮,đơn vị=単位,ấn phẩm=印品,ấn tượng=印象,tài liệu=材料,thủ tục=手続,vật dụng=物用,bưu kiện=郵件,bưu thiếp=郵帖,bưu chính=郵政,bị cáo=被告,bị can=被干,toán học=算学,truy nã=追拿,tiết kiệm=節倹,chủ tịch=主席,thủ tướng=首相,đa phương tiện=多方便,căn cước=根脚,thời hạn=時限,tài khoản=財款,giá trị=価値,khảo sát=考察,luyện tập=練習,tập luyện=習練,bảo lưu=保留,nạn nhân=難人,dưỡng lão=養老,quy định=規定,thành tựu=成就,y học=医学,cải thiện=改善,trung niên=中年,thanh niên=青年,thiếu niên=少年,nhân sự=人事,đại biểu=代表,song sinh=双生,tự học=自学,kỷ lục=紀録,giải quyết=解決,hướng dương=向陽,giao dịch=交易,dự trữ=予貯,quan hệ=関係,ngoại giao=外交,quốc ca=国歌,dân trí=民智,hạn chế=限制,hình thức=形式,giải trí=解智,đảo=島,lịch sự=歴事,lịch sử=歴史,khai phá=開破,tiềm năng=潜能,đồng nghĩa=同義,chinh phục=征服,tái sinh=再生,nhu cầu=需求,đáp ứng=答応,tận tâm=尽心,gia tăng=加増,xung đột=衝突,trung đông=中東,thời gian=時間,tích cực=積極,tín hiệu=信号,phục hồi=復回,hồi phục=回復,trân trọng=珍重,trở ngại=阻碍,do=由,thiên tai=天災,trì hoãn=遅緩,tri ân=知恩,tân niên=新年,hấp thụ=吸受,định hướng=定向,nguyên nhân=原因,kim loại=金類,tự sát=自殺,bán kính=半径,bán thời gian=半時間,toàn thời gian=全時間,sa thải=沙汰,môn=門,chuyên môn=専門,văn minh=文明,bản thân=本身,chế tạo=製造,vật tư=物資,biểu tượng=表象,tiện nghi=便宜,tài chính=財政,sáp nhập=挿入,lễ hội=礼会,việt phục=越服,y phục=衣服,đồng phục=同服,ý niệm=意念,phá=破,hành trình=行程,tài nguyên=財源,quảng cáo=広告,chứng nhận=証認,chuyên gia=専家,nông sản=農産,từ thiện=慈善,liên hoàn=連環,tình nguyện viên=情願員,tinh thần=精神,triết lý=哲理,tối giản=最簡,phổ biến=普遍,sở thích=所適,chiến tranh=戦争,điều trị=調治,phát minh=発明,di sản=遺産,tiêu chuẩn=標準,duyệt binh=閲兵,hạnh phúc=幸福,bồi thường=賠償,trực thăng=直昇,cảm xúc=感触,tạm thời=暫時,địa cầu=地球,thống nhất=統一,bảo vật=宝物,phật đản=仏誕,gia hạn=加限,tinh hoa=精華,đoan ngọ=端午,san hô=珊瑚,giao lộ=交路,anh hùng=英雄,công cộng=公共,dự báo=予報,quốc tế=国際,thiếu nhi=少児,vô gia cư=無家居,bảo dưỡng=保養,thâm niên=深年,công bố=公布,tạm=暫,kiên nhẫn=堅忍,văn bản=文本,tuyệt chủng=絶種,linh=霊,thần đạo=神道,khôi phục=恢復,xuất xứ=出処,xứ=処,xứ sở=処所,đề nghị=提議,nhiệt độ=熱度,nhân loại=人類,tổ chức=組織,chung kết=終結,bán kết=半結,doanh nhân=営人,giáo dục=教育,hoạt động=活動,đại học=大学,du lịch=遊歴,gián điệp=間諜,thịnh hành=盛行,vô can=無干,vô địch=無敵,vô ích=無益,vô=無,vô thường=無常,sơ tán=疎散,liên quan=連関,trường hợp=場合,tiểu thương=小商,dân số=民数,tiểu thuyết=小説,bổ sung=補充,bổ ích=補益,vô bổ=無補,khởi động=起動,khởi hành=起行,khởi đầu=起頭,chính quyền=政権,dư thừa=余剰,tốt nghiệp=卒業,tiện ích=便益,tân lập=新立,độc thân=独身,ảo=幻,nghiệp vụ=業務,hình thành=形成,cực=極,cảnh giác=警覚,phân tích=分析,bất kể=不計,kinh nghiệm=経験,trình báo=呈報,bảo mật=保密,đầu hàng=投降,gia cầm=家禽,duy trì=維持,xuất phát=出発,đam mê=耽迷,tự nhiên=自然,quan chức=官職,hàm ý=含意,diễn viên=演員,bất tiện=不便,dũng cảm=勇敢,nhiệt đới=熱帯,thương vong=傷亡,võ sĩ=武士,phu thê=夫妻,y tá=医佐,cẩu thả=苟且,nghiêm khắc=厳刻,công nhân=工人,bản quyền=版権,phụ huynh=父兄,xúc động=触動,cảm động=感動,sử dụng=使用,tái sử dụng=再使用,thụy điển=瑞典,trung thực=忠実,tự ti=自卑,mại dâm=売淫,hoa hậu=花后,thi thể=屍体,không khí=空気,ngưỡng mộ=仰慕,tài sản=財産,đại gia đình=大家庭,thân thiện=親善,triệu phú=兆富,vĩnh viễn=永遠,học bổng=学俸,hòa bình=和平,bình luận=評論,lãnh sự=領事,lãnh sự quán=領事館,xúc phạm=触犯,cô lập=孤立,tâm sự=心事,doanh nghiệp=営業,thất vọng=失望,hy vọng=希望,nghịch lý=逆理,ly hôn=離婚,nhân tạo=人造,trí tuệ=智慧,ngoại thành=外城,nội thành=内城,hà=河,thủy=水,sản=産,hải=海,thương hiệu=商号,hiếu khách=好客,thất tình=失情,trung cấp=中級,trung bình=中平,bách hóa=百貨,sinh tồn=生存,bình minh=平明,kích thích=激刺,mật khẩu=密口,xâm nhập=侵入,bí ẩn=秘隠,bí mật=秘密,hợp đồng=合同,hợp=合,năng động=能動,hấp dẫn=吸引,thiên niên kỷ=千年紀,thiên đường=天堂,chế=製,bất động sản=不動産,giao tiếp=交接,thảo luận=討論,phân biệt=分別,thất bại=失敗,hiện tại=現在,thiết bị=設備,ủng hộ=擁護,ích kỷ=益己,truyền thống=伝統,nguy kịch=危劇,giao lưu=交流,chương trình=章程,kết nghĩa=結義,ác mộng=悪夢,tham lam=貪婪,chuyên nghiệp=専業,tôn trọng=尊重,bất lịch sự=不歴事,bất cẩn=不謹,lợi thế=利勢,nha sĩ=牙士,hài hước=諧謔,kiến trúc=建築,kiến trúc sư=建築師,kế toán=計算,thiết kế=設計,ứng dụng=応用,ngư dân=漁民,ý tưởng=意想,khiêm tốn=謙遜,trừng phạt=懲罰,khẳng định=肯定,cảm nhận=感認,đại sứ quán=大使館,tôn giáo=宗教,nguyên bản=原本,cơ sở=基礎,phát ngôn=発言,tâm điểm=心点,cảng=港,vĩnh trú=永住,vũ khí=武器,chung thân=終身,thường xuyên=常川,nhiệt tình=熱情,tuân thủ=遵守,đột biến=突変,sơ sinh=初生,đồng chí=同志,kết thúc=結束,tình huống=情況,xung kích=衝撃,phát huy=発揮,đội=隊,tuyệt đối=絶対,phát sinh=発生,hiệu lệnh=号令,diễn tập=演習,chuyển biến=転変,kiểm tra=検査,bằng chứng=憑証,nội dung=内容,cử=挙,kiên quyết=堅決,kiến thức=見識,vị trí=位置,thời điểm=時点,hiện hữu=現有,cứu nạn=救難,cứu hộ=救護,đào tạo=陶造,hy lạp=希臘,lục địa=陸地,thành ngữ=成語,nam châm=南針,tạp hóa=雑貨,gián đoạn=間断,chi=支,áp đảo=圧倒,bất an=不安,công dân=公民,toàn bộ=全部,vật thể=物体,khoa học=科学,quy tắc=規則,quảng trường=広場,sự vật=事物,hoàn thành=完成,đãi ngộ=待遇,tiêm kích=殲撃,nguyên liệu=原料,đột ngột=突兀,hậu=后,bất đồng=不同,tổn thương=損傷,trình diễn=呈演,động cơ=動機,trụ sở=駐所,sở hữu=所有,định nghĩa=定義,nồng độ=濃度,kháng chiến=抗戦,phản bội=反背,vô tư=無私,giảng viên=講員,hoàng hôn=黄昏,nội chiến=内戦,đồng nghiệp=同業,lao động=労働,tiểu=小,thanh toán=清算,nghiên cứu sinh=研究生,giáo sư=教師,cố đô=故都,mâu thuẫn=矛盾,nhân đạo=人道,tri kỷ=知己,vương=王,tọa độ=座度,triển khai=展開,khắc phục=克服,nhập cư=入居,tập thể=集体,di chúc=遺嘱,tranh luận=争論,phóng viên=訪員,diễn đàn=演壇,báo chí=報誌,công cụ=工具,xuất thân=出身,nông dân=農民,tiêu hủy=消毀,sưu tập=蒐集,tương tác=相作,hữu hình=有形,vô hình=無形,an tâm=安心,hồi môn=回門,nội=内,phản kích=反撃,giang hồ=江湖,khai báo=開報,thương nhân=商人,xã hội=社会,mậu thân=戊申,tân gia=新家,phát hiện=発現,trọng tài=仲裁,quyền=権,thị trường=市場,tội phạm=罪犯,hiến pháp=憲法,thể=体,cơ thể=機体,chế độ=制度,sinh học=生学,trọng lượng=重量,kết luận=結論,hóa học=化学,thí nghiệm=試験,thể tích=体積,thuyết=説,chi tiết=枝節,chấn thương=震傷,trầm cảm=沈感,quan tâm=関心,an khang=安康,hạn=限,năng suất=能率,mai táng=埋葬,phần=分,tái chế=再製,khái niệm=概念,vật lý=物理,hạ tầng=下層,khí hậu=気候,phân số=分数,đồ họa=図画,họa sĩ=画士,phỏng vấn=訪問,sát hại=殺害,tình cảm=情感,thủy thủ=水手,quốc tang=国喪,mẫu giáo=母教,kỹ sư=技師,lập trình=立程,lập trình viên=立程員,hàng không=航空,mỹ=美,thủ công=手工,triển vọng=展望,đa=多,nhân cách=人格,thiên thạch=天石,kính viễn vọng=鏡遠望,thiên vương=天王,vũ trụ=宇宙,thiên hà=天河,thiên văn học=天文学,ngôn ngữ=言語,chính=正,yêu cầu=要求,tối thiểu=最少,tối đa=最多,tối đa hóa=最多化,quyết định=決定,điểm số=点数,vinh quang=栄光,hướng=向,xu thế=趨勢,xu hướng=趨向,thành tích=成績,triều đại=朝代,thế kỷ=世紀,thần thoại=神話,truyền thuyết=伝説,phong tục=風俗,trang bị=装備,văn hóa=文化,tuyên bố=宣布,di trú=移住,đạo khổng=道孔,phong kiến=封建,hoặc=或,nữ hoàng=女皇,quyền lực=権力,giai cấp=階級,công lý=公理,dự đoán=予断,di tản=移散,chiến thắng=戦勝,tư bản=資本,chiến đấu=戦闘,thuộc địa=属地,đảng=党,cộng hòa=共和,đảng cộng hòa=党共和,dân chủ=民主,đảng dân chủ=党民主,chủ nghĩa=主義,chủ nghĩa tư bản=主義資本,tàn phá=残破,dân thường=民常,tuyên truyền=宣伝,dân=民,võ sư=武師,võ thuật=武術,phụ cấp=附給,vệ sinh=衛生,thận trọng=慎重,quá khứ=過去,hình phạt=刑罰,trình độ=程度,lương tâm=良心,bản án=本案,đạo đức=道徳,đề tài=題材,hệ quả=系果,tây du ký=西遊記,tổ tiên=祖先,hậu duệ=後裔,thời vụ=時務,xác minh=確明,phục kích=伏撃,trận chiến=陣戦,chiến thuật=戦術,du kích=遊撃,lực lượng=力量,vũ trang=武装,huy động=揮動,tiểu đoàn=小団,thiết giáp=鉄甲,tuyên chiến=宣戦,đạn=弾,chỉ huy=指揮,doanh trại=営寨,triều cường=潮強,an cung=安宮,thu hồi=収回,cố thủ=固守,thủ đô=首都,quân phục=軍服,tù binh=囚兵,phòng thủ=防守,không quân=空軍,số phận=数分,kiếp=劫,tử vi=紫微,thiên thần=天神,cúng=供,mê tín=迷信,linh hồn=霊魂,địa ngục=地獄,phẫu thuật=剖術,đơn điệu=単調,bán trú=半住,kinh tế=経済,văn học=文学,nhạc sĩ=楽士,hôn nhân=婚姻,sự thật=事実,quản trị=管治,giới nghiêm=戒厳,phóng hỏa=放火,dịch vụ=役務,thư viện=書院,chú trọng=注重,do dự=猶予,chủ đề=主題,trục xuất=逐出,lạm phát=濫発,vật giá=物価,cố vấn=顧問,di tích=遺跡,phủ nhận=否認,kỷ luật=紀律,bình tĩnh=平静,quan trọng=関重,bạo hành=暴行,bảo hành=保行,công nghiệp=工業,đa năng=多能,tàng hình=蔵形,lý tưởng=理想,dinh dưỡng=営養,định vị=定位,hiệu trưởng=校長,tòa án=座案,công chức=公職,thảm kịch=惨劇,tu sĩ=修士,sa mạc=砂漠,minh chứng=明証,thuyết phục=説服,tôn vinh=尊栄,bình an=平安,cập nhật=及日,hoàn tất=完畢,củng cố=鞏固,bảo trọng=保重,bình đẳng=平等,thông báo=通報,tuyển=選,tỉnh=省,công tác=工作,nhập ngũ=入伍,thành công=成功,thủy lôi=水雷,giám đốc=監督,tổng giám đốc=総監督,điều hành=調行,phụ trách=負責,kinh doanh=経営,quý vị=貴位,tham dự=参与,thương mại=商売,điều hòa=調和,chi phí=支費,vật liệu=物料,tuyển dụng=選用,đa dạng=多様,chất lượng=質量,vận hành=運行,kỳ vọng=期望,vị thế=位勢,giải pháp=解法,danh mục=名目,sản phẩm=産品,công nghệ=工芸,kỹ thuật=技術,công trình=工程,địa phương=地方,trung tâm=中心,sáng tạo=創造,thi công=施工,đội ngũ=隊伍,tăng cường=増強,nhân lực=人力,năng lực=能力,bảo trì=保持,phục vụ=服務,giới thiệu=介紹,chuẩn bị=準備,mục đích=目的,đột phá=突破,vân vân=云云,vạn lý trường thành=万里長城,lưu trữ=留貯,tỷ lệ=比例,vận chuyển=運転,tiêu cực=消極,đoàn tụ=団聚,chu đáo=周到,tình báo=情報,khoáng chất=鉱質,hà mã=河馬,giải thể=解体,hoàn toàn=完全,loại=類,thích nghi=適宜,dị ứng=異応,cấm vận=禁運,phế truất=廃黜,công chúa=公主,bảo quản=保管,trung hạn=中限,lãng tử=浪子,toàn=全,tiểu cảnh=小景,cố tình=故情,ám chỉ=暗指,nguy hiểm=危険,hội thoại=会話,thực đơn=食単,chế biến=製変,phát=発`
+  .split(',').map(x => { const [v, k] = x.split('='); return [hvKey(v).join(' '), k]; }));
+
+// Whole entry → 発現. Inside a longer phrase only compounds count, because a
+// single syllable is too often a native word that happens to sound the same.
+function kanjiOf(w) {
+  if (/漢字[:：]/.test(w.note || '')) return '';   // the user's own entry wins
+  const whole = HV.get(hvKey(w.viet).join(' '));
+  if (whole) return whole;
+  const out = [];
+  w.viet.split(/[\n\/,.?!()+]+/).forEach(part => {
+    const raw = part.trim().split(/\s+/).filter(x => /\p{L}/u.test(x));
+    const key = raw.map(x => hvKey(x).join(''));
+    for (let i = 0; i < key.length;) {
+      let n = Math.min(4, key.length - i);
+      for (; n > 1; n--) if (HV.has(key.slice(i, i + n).join(' '))) break;
+      if (n > 1) out.push(`${raw.slice(i, i + n).join(' ').toLowerCase()}＝${HV.get(key.slice(i, i + n).join(' '))}`);
+      i += Math.max(1, n);
+    }
+  });
+  return [...new Set(out)].slice(0, 3).join('、');
 }
 
 // ═══════════════════════════════════════════════════
@@ -1265,17 +1324,20 @@ function renderList() {
   const lst = words.filter(w => w.confirmed && (!q ||
     normViet(w.viet).includes(q) ||
     w.viet.toLowerCase().includes(raw) ||
-    w.meaning.toLowerCase().includes(raw)));
+    w.meaning.toLowerCase().includes(raw) ||
+    (/\p{Script=Han}/u.test(raw) && kanjiOf(w).includes(raw))));
   document.getElementById('lcnt').textContent = lst.length;
   document.getElementById('wlist').innerHTML = lst.map(w => {
     const s   = sGet(w.id);
     const due = s && s.due <= now;
     const meta = s ? `間隔${s.interval}日 復習${s.reps}回` : '未学習';
+    const kj  = kanjiOf(w);
     return `<div class="wi${due ? ' due' : ''}">
       <div class="wi-b">
         <div class="wi-v">${esc(w.viet)}</div>
         <div class="wi-m">${esc(w.meaning)}</div>
         ${w.note ? `<div class="wi-n">📝 ${esc(w.note)}</div>` : ''}
+        ${kj ? `<div class="wi-n">漢字: ${esc(kj)}</div>` : ''}
         <div class="wi-meta">${meta}</div>
       </div>
       <div class="wi-ac">
@@ -1651,6 +1713,187 @@ function bulkCommit() {
 }
 
 // ═══════════════════════════════════════════════════
+// SYNONYM QUIZ (類義語テスト)
+// ═══════════════════════════════════════════════════
+// "A" groups are close enough to ask "which word means the same?".
+// "B" groups differ in use, so the question gives the nuance instead.
+const SYN = `A 双子|song sinh:やや書き言葉|sinh đôi:日常的な言い方
+A 疲れた|mệt:最も基本的な言い方|mệt mỏi:疲れがたまってだるい感じ|mỏi mệt:mệt mỏi の語順違い
+A ためらう|do dự:決められず迷う（猶予）|lưỡng lự:二つの間で揺れる|ngại:気後れ・遠慮してためらう
+A 裏社会|giang hồ:渡世人・やくざ者の世界（江湖）|xã hội đen:犯罪組織・マフィア
+A 甘やかす|nuông chiều:わがままを許して甘やかす|chiều chuộng:かわいがって望みをかなえる
+A 居眠りする|ngủ gật:うとうと・こっくりする|ngủ gục:突っ伏して眠り込む
+A どんな〜でも|bất kỳ:やや改まった言い方|bất cứ:話し言葉でもよく使う
+A 手術する|phẫu thuật:正式・医療用語|mổ:日常的な言い方
+A 辞めさせる|sa thải:正式な「解雇する」|đuổi việc:「クビにする」という直接的な言い方|cho nghỉ việc:婉曲で柔らかい言い方
+A だんだん|dần:動詞の後に付けることが多い|dần dần:文頭でも使える、重ねた形
+A ロータリー|bùng binh:南部の言い方|vòng xoay:交通標識などでも使う一般的な言い方
+A 動物園|vườn thú:「動物の庭」が直訳|sở thú:南部でよく使う
+A 指紋|vân tay:指紋そのもの|dấu vân tay:残された指紋の跡
+A 農場|nông trại:農業を行う農園|trang trại:畜産も含む大きめの農場
+A 気を失う|ngất:気を失う（基本）|ngất xỉu:力が抜けて倒れ込む感じ
+A もたらす|mang lại:結果・効果を生む|mang đến:相手のところへ届ける感じ
+A ふりをする|giả vờ:一般的な言い方|giả bộ:南部でよく使う
+A 退職する|nghỉ hưu:「退職して休む」|về hưu:「退職生活に入る」
+A 愚かな|ngu:かなり失礼な直接表現|ngu ngốc:「馬鹿げた」と強調した形
+A 採用する|tuyển:短い日常形（募集する）|tuyển dụng:正式な「採用」
+A 病気になる|bị bệnh:一般的な言い方|mắc bệnh:特定の病気にかかる
+A 回復する|hồi phục:健康・体力などが元に戻る|phục hồi:経済や機能などを元に戻す
+A にぎやかな|nhộn nhịp:人や物の動きが活発|rộn ràng:心が弾むような華やかさ
+A 従う|vâng lời:親や目上の言うことを聞く|nghe theo lời:言われたとおりにする|tuân thủ:法律や規則を守る
+A 安心する|an tâm:心が落ち着いて安心|yên tâm:心配がなく安心（最もよく使う）
+A 歓迎する|chào đón:人や出来事を迎え入れる|chào mừng:祝賀の気持ちを込めた「ようこそ」
+A 叱る|mắng:叱る（基本）|la mắng:大声で怒鳴って叱る
+A 渋滞|tắc đường:北部で多い言い方|ùn tắc:報道や行政でよく使う
+A 明かす|tiết lộ:秘密や情報を漏らす・公表する|hé lộ:少しだけ見せる・垣間見える
+A 遅い|chậm:最も基本的な「遅い」|chậm chạp:のろのろしている（やや否定的）
+A 簡単な|dễ:基本形・「〜しやすい」にも使う|dễ dàng:容易に・たやすく
+A 混み合う|chen chúc:狭い場所にひしめき合う|chen lấn:人を押しのけて割り込む
+A 10年間|thập kỷ:一般的な「10年間」|thập niên:「90年代」のような年代にも使う
+A 竜巻|lốc xoáy:竜巻全般|vòi rồng:漏斗状の竜巻・水上竜巻
+A 好まれる|ưa chuộng:世間で人気がある|yêu thích:個人として気に入っている|chuộng:〜を好んで重んじる（短い形）
+A 怠けた|lười:基本形|lười biếng:怠惰なという性質を強調|làm biếng:南部の口語
+A 叩く|đánh:打つ・殴る（意味が広い）|đập:強く打ちつける・叩き壊す
+A 憧れる|ngưỡng mộ:敬意をもって憧れる|hâm mộ:スターなどの熱心なファンである
+A 豊かな|giàu có:財産が多い・裕福|khá giả:暮らし向きが良い程度|khấm khá:暮らしが上向いてきた
+A さらに|hơn nữa:「その上」と付け加える（基本）|hơn thế nữa:「それどころかさらに」と強める
+A まっすぐ対処する|đối mặt:困難などに直面する|đối đầu:相手と真っ向から対立する
+B 練習・訓練|tập luyện:体や技能を鍛えるトレーニング|luyện tập:反復して身につける練習|diễn tập:本番を想定した演習・リハーサル|huấn luyện:教官が教え込む訓練|đào tạo:人材を育てる教育・研修
+B 止まる・やめる|dừng:動いているものが止まる|ngừng:続いていた活動や営業をやめる|tạm dừng:一時的に止める
+B 完全な|hoàn hảo:欠点がなく申し分ない（最も一般的）|hoàn mỹ:美的に完全無欠（文語的）|trọn vẹn:欠けることなく丸ごと
+B 効率・効果|hiệu quả:期待した成果が出ること|hiệu suất:機械などの性能・効率の数値|năng suất:時間や人あたりの生産性・収量
+B 困難・壁|thách thức:突きつけられる課題|thử thách:力や根性が試される試練|trở ngại:前進を妨げる障害|khó khăn:困難・苦労全般
+B 嫉妬|ghen:恋愛でやきもちを焼く|ghen tị:他人の幸運や成功をねたむ|đánh ghen:浮気相手のところへ乗り込んで騒ぐ
+B 怒り|giận:腹を立てる（親しい人にも使う基本語）|giận dữ:激しく怒っている|bực bội:思い通りにならずいらいらする
+B 恐れ・不安|sợ:怖い（最も基本）|hoảng loạn:パニックになって取り乱す|lo lắng:先のことを心配する|lo ngại:情勢などを懸念する（ニュースで多い）|căng thẳng:緊張・ストレスを感じる
+B 亡くなる|qua đời:「亡くなる」の丁寧な言い方|thiệt mạng:事故や災害で命を落とす|tự sát:自ら命を絶つ|ra đi:「旅立つ」という婉曲表現
+B 隠れる・隠す|trốn:見つからないように逃げ隠れする|ẩn náu:長い間どこかに潜伏する|giấu:物や事実を隠す|bưng bít:不都合な事実をもみ消す
+B 逃げる|chạy trốn:走って逃走する|bỏ trốn:行方をくらます・失踪する|thoát nạn:災難から逃れて助かる
+B 渡す・与える|tặng:贈り物としてあげる|trao:賞や権限を授ける|đưa:手渡す（最も日常的）|giao:商品や仕事を引き渡す・配達する|cung cấp:製品やサービスを供給する
+B 借りる|mượn:物を無料で借りて返す|vay:お金を借りる|mướn:お金を払って借りる・人を雇う（南部）
+B 集まり・催し|hội nghị:公式な大きな会議|hội thảo:セミナー・研究討論会|hội chợ:見本市・展示販売会|diễn đàn:意見を交わすフォーラム・掲示板
+B 抗議・反乱|biểu tình:街頭でデモをする|đình công:仕事を止めてストライキをする|nổi dậy:権力に対して蜂起する
+B 争い・対立|tranh chấp:所有権や領土をめぐる係争|xung đột:武力や利害の衝突|mâu thuẫn:考えや事実の食い違い・矛盾|tranh luận:論理的な討論|tranh cãi:感情的になりがちな言い争い|cạnh tranh:市場などでの競争
+B 救う・助ける|cứu:救う（最も一般的な動詞）|cứu hộ:救助サービス・故障車の救援|cứu nạn:災害や事故の遭難者の救難|cấp cứu:病院での救急医療|sơ cứu:現場でする応急処置
+B 犯罪|trộm:こっそり盗む|cướp giật:路上でひったくる|lừa đảo:だまし取る詐欺|tống tiền:脅して金を取る恐喝|tham nhũng:地位を利用した汚職|bắt cóc:人をさらう誘拐
+B 直す|sửa chữa:機械や家を修理する|sửa đổi:法律や規則を改正する|chỉnh sửa:文章や画像を手直しする|khắc phục:問題や損害を克服・解消する|chữa bệnh:病気を治す
+B 良くする|cải thiện:状態や関係を良くする|cải tiến:製品や方法を改良する|nâng cao:水準や能力を高める|đổi mới:古いものを新しく変える・革新|tăng cường:力や量を増して強化する
+B 変わる|thay đổi:変える・変わる（最も一般的）|chuyển đổi:別の形式や仕組みへ切り替える|biến đổi:性質や様子そのものが変わる|biến động:価格や情勢が揺れ動く|đột biến:急激な変化・突然変異
+B 守る・保つ|duy trì:今の状態を続ける|bảo tồn:文化財や自然を保全する|bảo quản:食品や物を傷まないように保管する|bảo trì:機械や設備を保守する|bảo vệ:危険や害から守る|lưu trữ:データや文書を保存する
+B 保証・保護|bảo hành:製品のアフターサービス保証|bảo hộ:法律や制度による保護|đảm bảo:確実にそうなるようにする|bảo mật:情報の機密を守る
+B 目指すもの|mục tiêu:達成すべき具体的な目標|mục đích:何のためかという目的|tầm nhìn:将来像・ビジョン|sứ mệnh:果たすべき使命|phương châm:行動の指針・モットー
+B 商売をする人|thương nhân:商人全般|thương lái:産地で買い付ける仲買人|tiểu thương:市場などの小売商|doanh nhân:企業を経営する実業家
+B 技術・技能|công nghệ:テクノロジー・科学技術|kỹ thuật:技法・工学的な技術|kỹ năng:身につけたスキル|tay nghề:職人や工員の腕前
+B 能力|khả năng:できる可能性・能力|năng lực:仕事をこなす実力|tài năng:生まれ持った才能|tiềm năng:まだ表に出ていない潜在力
+B 結果|kết quả:良し悪しを問わない結果|hậu quả:悪い結果・後遺症|hệ quả:ある原因から論理的に導かれる帰結|thành tích:評価される実績・成績
+B 理由・要因|nguyên nhân:物事を引き起こした原因|lý do:行動や判断の理由|yếu tố:構成する要素・要因
+B 流行・傾向|xu hướng:向かっている傾向・志向|xu thế:時代の大きな流れ・大勢|thịnh hành:いま広く流行している
+B 決まり・方針|pháp luật:国の法律全般|hiến pháp:国の最高法規である憲法|nguyên tắc:守るべき原則|chính sách:政府や会社の政策・方針
+B 雨|mưa rào:急に降ってすぐ止むにわか雨|mưa dông:雷を伴う雨|mưa trái mùa:季節外れの雨
+B 災害|ngập lụt:広い範囲が水につかる洪水|lũ quét:山あいを突然襲う鉄砲水|sạt lở đất:斜面が崩れる土砂崩れ|sụt lún:地面が沈む地盤沈下|triều cường:潮位が上がる大潮・高潮
+B 急ぎの|khẩn cấp:緊急事態・非常時の|cấp bách:課題や状況が差し迫った|gấp:口語で「急ぎの」
+B 突然・偶然|đột ngột:変化や出来事が急に起こる|bất ngờ:予想していなかった・驚き|tình cờ:たまたま・偶然に|bỗng dưng:理由もなくふいに
+B 殺す・滅ぼす|sát hại:人を殺害する（報道で多い）|ám sát:要人を狙って暗殺する|tiêu diệt:敵や害虫を殲滅する
+B 笑いと冗談|chơi chữ:言葉遊び・だじゃれ|nói đùa:冗談を言う|hài hước:ユーモアのある
+B 働く人|công nhân:工場などの労働者|công chức:役所に勤める公務員|đồng nghiệp:同じ職場の同僚|kỹ sư:技術者・エンジニア|chuyên gia:専門家
+B 見る|nhìn:目を向けて見る|xem:映画や番組などを鑑賞する|ngắm:景色などをうっとり眺める|thấy:見える・目に入る・感じる`.split('\n').map(l => {
+  const [head, ...ws] = l.split('|');
+  return { t: head[0], ja: head.slice(2), ws: ws.map(x => { const i = x.indexOf(':'); return { v: x.slice(0, i), n: x.slice(i + 1) }; }) };
+});
+// Groups close enough to each other that one must not supply wrong answers for the other.
+const SYN_NEAR = ['憧れる|好まれる', 'もたらす|渡す・与える', '辞めさせる|退職する', '渋滞|混み合う|にぎやかな', '病気になる|疲れた',
+  '裏社会|犯罪', '竜巻|災害', 'まっすぐ対処する|争い・対立', '回復する|直す|良くする', '気を失う|居眠りする|疲れた', '安心する|恐れ・不安',
+  '叱る|怒り', '採用する|働く人', '10年間|だんだん', 'ためらう|恐れ・不安', '従う|守る・保つ|決まり・方針', '明かす|隠れる・隠す'].map(x => x.split('|'));
+const SYN_LEN = 10;
+let SY = null;
+
+function shuf(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// Only words that are in the vault take part.
+function synGroups() {
+  const have = new Set();
+  words.forEach(w => { if (w.confirmed) w.viet.split('\n').forEach(x => have.add(hvKey(x).join(' '))); });
+  return SYN.map(g => ({ ...g, ws: g.ws.filter(x => have.has(hvKey(x.v).join(' '))) }))
+    .filter(g => g.ws.length >= (g.t === 'A' ? 2 : 3));
+}
+
+function synMake(g, all) {
+  const ans = shuf(g.ws)[0];
+  if (g.t === 'B') return { g, ans: ans.v, ask: ans.n, opts: shuf([ans, ...shuf(g.ws.filter(x => x !== ans)).slice(0, 3)]).map(x => x.v) };
+  const base = shuf(g.ws.filter(x => x !== ans))[0];
+  const own = new Set(g.ws.map(x => x.v));
+  const other = shuf(all.filter(o => o !== g && !SYN_NEAR.some(n => n.includes(o.ja) && n.includes(g.ja)))).map(o => shuf(o.ws)[0].v).filter(v => !own.has(v));
+  return { g, ans: ans.v, base: base.v, opts: shuf([ans.v, ...[...new Set(other)].slice(0, 3)]) };
+}
+
+// MEM.yq[group] = [right, wrong]; groups missed more often come up first.
+function synStart(only) {
+  const all = synGroups();
+  const rec = MEM['yq'] || (MEM['yq'] = {});
+  const pri = g => { const [r, w] = rec[g.ja] || [0, 0]; return (r + w ? (w + 1) / (r + w + 2) : 0.6) + Math.random() * 0.5; };
+  const pool = only ? all.filter(g => only.includes(g.ja)) : all;
+  const pick = pool.map(g => [pri(g), g]).sort((a, b) => b[0] - a[0]).slice(0, SYN_LEN).map(x => x[1]);
+  if (pick.length < 1 || all.length < 4) { showToast('⚠️ 類義語の組が足りません'); return; }
+  SY = { qs: shuf(pick).map(g => synMake(g, all)), i: 0, ok: 0, miss: [], done: false };
+  sv('syn', null);
+  synRender();
+}
+
+function synRender() {
+  const el = document.getElementById('synwrap');
+  if (SY.i >= SY.qs.length) {
+    el.innerHTML = `<div class="syq" style="text-align:center;">
+      <div style="font-size:2rem;">${SY.miss.length ? '💪' : '🎉'}</div>
+      <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">${SY.ok} / ${SY.qs.length} 問正解</div>
+      ${SY.miss.length ? `<div class="syq-x" style="text-align:left;">間違えた組: ${SY.miss.map(esc).join('、')}</div>
+        <button class="syq-n" style="background:#d68910;" onclick="synStart(SY.miss)">間違えた組だけもう一度</button>` : ''}
+      <button class="syq-n" onclick="synStart()">新しい${SYN_LEN}問</button>
+      <button class="syq-o" onclick="synClose()">復習に戻る</button>
+    </div>`;
+    return;
+  }
+  const q = SY.qs[SY.i];
+  el.innerHTML = `<div class="syq-h"><span>🧩 類義語テスト　${SY.i + 1} / ${SY.qs.length}</span><button onclick="synClose()">■ 終了</button></div>
+    <div class="syq">
+      <div class="syq-q">${q.base
+        ? `次の語に最も近い意味の語は？<b>${esc(q.base)}</b>`
+        : `${esc(q.g.ja)}<b class="ja">「${esc(q.ask)}」</b>に合う語は？`}</div>
+      ${q.opts.map((o, k) => `<button class="syq-o" onclick="synAns(${k})">${esc(o)}</button>`).join('')}
+      <div id="synx"></div>
+    </div>`;
+  document.getElementById('v-syn').scrollTop = 0;
+  SY.done = false;
+  if (q.base) speak(q.base, 'vi-VN');
+}
+
+function synAns(k) {
+  if (SY.done) return;
+  SY.done = true;
+  const q = SY.qs[SY.i], ok = q.opts[k] === q.ans;
+  document.querySelectorAll('#synwrap .syq > .syq-o').forEach((b, j) => {
+    if (q.opts[j] === q.ans) b.classList.add('ok'); else if (j === k) b.classList.add('ng');
+  });
+  const rec = MEM['yq'] || (MEM['yq'] = {});
+  const r = rec[q.g.ja] || (rec[q.g.ja] = [0, 0]);
+  r[ok ? 0 : 1]++;
+  if (ok) SY.ok++; else SY.miss.push(q.g.ja);
+  stateSave();
+  speak(q.ans, 'vi-VN');
+  document.getElementById('synx').innerHTML = `<div class="syq-x">
+      <strong>${ok ? '⭕ 正解' : '❌ 正解は ' + esc(q.ans)}　— ${esc(q.g.ja)}</strong>
+      ${q.g.ws.map(x => `<div><button onclick="speak('${x.v}','vi-VN')">🔊</button><b>${esc(x.v)}</b><span>${esc(x.n)}</span></div>`).join('')}
+    </div>
+    <button class="syq-n" onclick="SY.i++;synRender()">${SY.i + 1 < SY.qs.length ? '次へ →' : '結果を見る'}</button>`;
+  document.querySelector('#synx .syq-n').scrollIntoView({ block: 'nearest' });
+}
+
+function synClose() { SY = null; sv('srs', document.querySelector('.tab')); }
+
+// ═══════════════════════════════════════════════════
 // INSPECT (検品)
 // ═══════════════════════════════════════════════════
 const AI_BATCH = 120;
@@ -1777,12 +2020,24 @@ function vnSylErr(syl) {
   return '';
 }
 
+// Loanwords and foreign names are not misspellings. A typo such as "rieng" still
+// turns into a real syllable once the diacritics are restored; "Nobel" never does.
+const VN_BARE = new Set([...VN_RIMES].map(x => normViet(x)));
+const VN_LOAN = new Set('chip net set top hot pin tip hit rap hip hop pop bit box'.split(' '));
+function isLoan(syl) {
+  if (!/^[a-z]+$/i.test(syl)) return false;
+  const t = syl.toLowerCase();
+  if (VN_LOAN.has(t)) return true;
+  const [, on = '', rime] = t.match(VN_ONSET);
+  return !(VN_BARE.has(rime) || (on === 'gi' && VN_BARE.has('i' + rime)) || (on === 'qu' && VN_BARE.has('u' + rime)));
+}
+
 // Spelling problems in a whole entry; [] when it looks fine.
 function vnSpellErrs(text) {
   const errs = [];
   if (/[ÐðƉɖ]/.test(text)) errs.push('「Đ」が見た目の似た別の文字になっている');
   const syls = (text.replace(/[ÐƉ]/g, 'Đ').replace(/[ðɖ]/g, 'đ').match(/[\p{L}\p{M}]+/gu) || [])
-    .filter(s => !/^[A-Z]{1,4}$/.test(s));   // A / B placeholders, TP, VND
+    .filter(s => !/^[A-Z]{1,4}$/.test(s) && !isLoan(s));   // A / B placeholders, TP, VND
   if (new Set(syls.map(s => s.toLowerCase())).size >= 3 && syls.every(s => /^[a-z]+$/i.test(s))) return errs.concat('声調記号が全体に抜けている疑い');
   syls.forEach(s => { const e = vnSylErr(s); if (e) errs.push(`${s}：${e}`); });
   return [...new Set(errs)];
@@ -1907,7 +2162,7 @@ function renderCheck() {
     ckSection('🚩 要修正マーク', flagged.map(w => [w]),
       'その場で判断できなかった語です。次の検品用ファイルに優先して入ります。') +
     ckSection('✏️ 綴りの誤りの疑い', sp.map(x => [x.w]),
-      'ベトナム語の綴りの規則に合わない語です。外来語や固有名詞なら「OK」で消えます。', false,
+      'ベトナム語の綴りの規則に合わない語です。外来語と思われる語は除いています。正しい語なら「OK」で消えます。', false,
       sp.map(x => x.errs.join(' ／ '))) +
     ckSection('⚠️ 綴り違い・重複の疑い', dup.hard,
       '声調を無視すると同じ綴りで、意味も重なっています。片方が誤記である可能性が高い組み合わせです。', true) +
@@ -1990,7 +2245,7 @@ function aiApply() {
 }
 
 // ── Corrections delivered with the app (fixes.json) ──
-// { batches: [ { n, fix: [{ id, h, v, m }], ok: [[id, h]] } ] }
+// { batches: [ { n, fix: [{ id, h, v, m, n? }], ok: [[id, h]], del: [[id, h]] } ] }
 // n rises by one per batch; MEM.fx holds the last one applied on this device.
 // h is fxKey() of the entry as it was when reviewed. If the word has been edited
 // here since, the key differs and the word is left alone.
@@ -2007,23 +2262,34 @@ function applyFixes(data) {
   if (!todo.length) return 0;
   const byId = new Map(words.map(w => [w.id, w]));
   const same = (id, h) => { const w = byId.get(id); return w && fxKey(w.viet, w.meaning) === h ? w : null; };
-  const changed = new Set();
+  const changed = new Set(), gone = new Set();
   todo.forEach(b => {
     (b.fix || []).forEach(o => {
       const w = same(o.id, o.h);
       if (!w) return;
-      w.viet = o.v; w.meaning = o.m; w.q = true; w.f = false;
+      w.viet = o.v; w.meaning = o.m; if (o.n !== undefined) w.note = o.n; w.q = true; w.f = false;
       changed.add(w);
     });
     (b.ok || []).forEach(([id, h]) => { const w = same(id, h); if (w) { w.q = true; w.f = false; } });
+    (b.del || []).forEach(([id, h]) => {
+      const w = same(id, h);
+      if (!w) return;
+      gone.add(w); byId.delete(id);
+      DELETED_IDS.add(id); delete MEM['s' + id];
+    });
     MEM['fx'] = b.n;
   });
+  if (gone.size) {
+    words = words.filter(w => !gone.has(w));
+    qi -= Q.slice(0, qi).filter(w => gone.has(w)).length;
+    Q = Q.filter(w => !gone.has(w));
+  }
   stateSave();
   updHdr();
   renderList();
   if (document.getElementById('v-check').classList.contains('on')) renderCheck();
-  if (curWord && changed.has(curWord) && qi < Q.length) showCard();
-  if (changed.size) showToast(`✅ ${changed.size}語を自動で修正しました`);
+  if (curWord && (gone.has(curWord) || (changed.has(curWord) && qi < Q.length))) showCard();
+  if (changed.size || gone.size) showToast(`✅ ${changed.size}語を自動で修正しました` + (gone.size ? `（${gone.size}語を削除）` : ''));
   return changed.size;
 }
 
