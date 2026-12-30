@@ -576,7 +576,8 @@ function buildStateObj() {
     s: srsData,
     nn: { k: todayKey(), n: getNNew() },
     le: MEM['le'] || 0,
-    ab: MEM['ab'] || []
+    ab: MEM['ab'] || [],
+    fx: MEM['fx'] || 0
   };
 }
 
@@ -612,6 +613,7 @@ function applyStateObj(state) {
     if (state.nn && state.nn.k === todayKey()) MEM['nn'+todayKey()] = state.nn.n;
     if (state.le) MEM['le'] = state.le;
     if (state.ab) MEM['ab'] = state.ab;
+    MEM['fx'] = state.fx || 0;   // an older backup gets the later fixes again
     return true;
   } catch(e) { return false; }
 }
@@ -860,6 +862,7 @@ function importState(file) {
       const dt = new Date(state.ts).toLocaleDateString('ja-JP');
       const wc = state.words ? state.words.length : '?';
       showToast(`✅ 復元完了 — ${wc}語 (${dt})`);
+      setTimeout(() => autoFix(true), 2200);
     } catch(err) { showToast('❌ 読み込み失敗'); }
   };
   reader.readAsText(file);
@@ -1986,6 +1989,58 @@ function aiApply() {
   showToast(`✅ ${arr.length}語を修正 / ${batch.length}語を検品済みに`);
 }
 
+// ── Corrections delivered with the app (fixes.json) ──
+// { batches: [ { n, fix: [{ id, h, v, m }], ok: [[id, h]] } ] }
+// n rises by one per batch; MEM.fx holds the last one applied on this device.
+// h is fxKey() of the entry as it was when reviewed. If the word has been edited
+// here since, the key differs and the word is left alone.
+function fxKey(v, m) {
+  const t = (v + '\t' + m).normalize('NFC').replace(/\s+/g, ' ').trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+}
+
+function applyFixes(data) {
+  const last = MEM['fx'] || 0;
+  const todo = ((data && data.batches) || []).filter(b => b.n > last).sort((a, b) => a.n - b.n);
+  if (!todo.length) return 0;
+  const byId = new Map(words.map(w => [w.id, w]));
+  const same = (id, h) => { const w = byId.get(id); return w && fxKey(w.viet, w.meaning) === h ? w : null; };
+  const changed = new Set();
+  todo.forEach(b => {
+    (b.fix || []).forEach(o => {
+      const w = same(o.id, o.h);
+      if (!w) return;
+      w.viet = o.v; w.meaning = o.m; w.q = true; w.f = false;
+      changed.add(w);
+    });
+    (b.ok || []).forEach(([id, h]) => { const w = same(id, h); if (w) { w.q = true; w.f = false; } });
+    MEM['fx'] = b.n;
+  });
+  stateSave();
+  updHdr();
+  renderList();
+  if (document.getElementById('v-check').classList.contains('on')) renderCheck();
+  if (curWord && changed.has(curWord) && qi < Q.length) showCard();
+  if (changed.size) showToast(`✅ ${changed.size}語を自動で修正しました`);
+  return changed.size;
+}
+
+let _fxAt = 0;
+function autoFix(force) {
+  if (!force && Date.now() - _fxAt < 10 * 60000) return;
+  _fxAt = Date.now();
+  fetch('fixes.json?t=' + _fxAt, { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      // Saving an open edit form would write the old text back over a fix.
+      if (document.getElementById('eov').classList.contains('on')) { _fxAt = 0; return; }
+      applyFixes(d);
+    })
+    .catch(() => { _fxAt = 0; });   // offline: try again next time
+}
+
 function readTextFile(file, cb) {
   const r = new FileReader();
   r.onload = e => { try { cb(String(e.target.result || '')); }
@@ -2121,6 +2176,7 @@ window.addEventListener('DOMContentLoaded', function() {
       showToast('💡 初回起動 — 統計タブから tuVung_state.json を読み込んでください');
     }, 1000);
   }
+  autoFix(true);
 });
 
 // Auto-save before page unload
@@ -2129,7 +2185,7 @@ window.addEventListener('beforeunload', function() {
 });
 // Auto-save when tab goes to background (iOS home button etc.)
 document.addEventListener('visibilitychange', function() {
-  if (document.hidden) stateSave();
+  if (document.hidden) stateSave(); else autoFix();
 });
 // Auto-save on page blur
 window.addEventListener('blur', function() { stateSave(); });
